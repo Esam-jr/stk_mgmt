@@ -94,26 +94,24 @@ async function upsertProductWithVariants({
     },
   })
 
-  await Promise.all(
-    variants.map((variant) =>
-      prisma.productVariant.upsert({
-        where: {
-          productId_size_color: {
-            productId: product.id,
-            size: variant.size,
-            color: variant.color,
-          },
-        },
-        update: { quantity: variant.quantity },
-        create: {
+  for (const variant of variants) {
+    await prisma.productVariant.upsert({
+      where: {
+        productId_size_color: {
           productId: product.id,
           size: variant.size,
           color: variant.color,
-          quantity: variant.quantity,
         },
-      })
-    )
-  )
+      },
+      update: { quantity: variant.quantity },
+      create: {
+        productId: product.id,
+        size: variant.size,
+        color: variant.color,
+        quantity: variant.quantity,
+      },
+    })
+  }
 
   return product
 }
@@ -188,15 +186,15 @@ async function main() {
   await ensureCredentialAccount(salesUser.id, 'sales1@stk.com', salesPassword)
 
   // 3. Create Sample Stock
-  const categories = await Promise.all(
-    STORE_CATEGORIES.map((name) =>
-      prisma.category.upsert({
-        where: { name },
-        update: {},
-        create: { name },
-      })
-    )
-  )
+  const categories = []
+  for (const name of STORE_CATEGORIES) {
+    const cat = await prisma.category.upsert({
+      where: { name },
+      update: {},
+      create: { name },
+    })
+    categories.push(cat)
+  }
 
   const tShirtCategory = categories.find((category) => category.name === "T-shirt")
   const shoesCategory = categories.find((category) => category.name === "Shoes")

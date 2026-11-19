@@ -105,7 +105,16 @@ docker compose up -d
 
 ### 2. Configure environment
 
-A `.env` file is already present with defaults for local development.
+Copy the template environment file and fill in your Supabase (or local PostgreSQL) connection strings:
+
+```bash
+cp .env.example .env
+```
+
+If connecting to Supabase:
+- **`DATABASE_URL`**: Pooled connection string (Supavisor port 6543 with `?pgbouncer=true&connection_limit=1`)
+- **`DIRECT_URL`**: Direct connection string (port 5432) for running migrations and Prisma Studio
+- **`BETTER_AUTH_SECRET`**: Random secret for signing session cookies (`openssl rand -base64 32`)
 
 ### 3. Install & migrate
 
@@ -140,15 +149,19 @@ Open [http://localhost:3000](http://localhost:3000).
 
 ## Available Scripts
 
-| Script                | Description                  |
-| --------------------- | ---------------------------- |
-| `npm run dev`         | Start Next.js dev server     |
-| `npm run build`       | Production build             |
-| `npm run start`       | Start production server      |
-| `npm run lint`        | Run ESLint                   |
-| `npx prisma migrate`  | Run database migrations      |
-| `npx prisma generate` | Regenerate Prisma client     |
-| `npx tsx prisma/seed` | Seed the database            |
+| Script                     | Description                             |
+| -------------------------- | --------------------------------------- |
+| `npm run dev`              | Start Next.js dev server                |
+| `npm run build`            | Production build                        |
+| `npm run start`            | Start production server                 |
+| `npm run lint`             | Run ESLint                              |
+| `npx prisma migrate dev`   | Run database migrations                 |
+| `npx prisma generate`      | Regenerate Prisma client                |
+| `npm run supabase:migrate` | Run Prisma migrations against Supabase  |
+| `npm run supabase:push`    | Push Prisma schema directly to Supabase |
+| `npm run supabase:seed`    | Seed sample data into Supabase          |
+| `npm run supabase:studio`  | Open Prisma Studio for Supabase         |
+| `npx tsx prisma/seed.ts`   | Seed the database (local)               |
 
 ---
 
