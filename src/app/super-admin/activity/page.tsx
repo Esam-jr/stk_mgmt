@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
+import { TableSkeleton } from "@/components/ui/Skeleton";
 import toast from "react-hot-toast";
 
 type ActivityItem = {
@@ -69,36 +70,60 @@ export default function ActivityPage() {
   const [activities, setActivities] = useState<ActivityItem[]>([]);
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
+  const [actionFilter, setActionFilter] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
   const [selectedActivity, setSelectedActivity] = useState<ActivityItem | null>(null);
+  const requestSeqRef = useRef(0);
 
-  const loadActivity = async (from?: string, to?: string) => {
+  const loadActivity = async (opts?: { from?: string; to?: string; action?: string; q?: string }) => {
+    const requestId = ++requestSeqRef.current;
     try {
       const params = new URLSearchParams({ limit: "200" });
-      if (from) params.set("from", from);
-      if (to) params.set("to", to);
+      if (opts?.from) {
+        params.set("from", new Date(`${opts.from}T00:00:00`).toISOString());
+      }
+      if (opts?.to) {
+        params.set("to", new Date(`${opts.to}T23:59:59.999`).toISOString());
+      }
+      if (opts?.action) params.set("action", opts.action);
+      if (opts?.q) params.set("q", opts.q);
+
       const res = await fetch(`/api/activity?${params.toString()}`);
       if (!res.ok) throw new Error("Failed");
       const payload = await res.json();
-      setActivities(payload.items ?? []);
+      if (requestId === requestSeqRef.current) {
+        setActivities(payload.items ?? []);
+      }
     } catch {
-      toast.error("Failed to load activity feed");
+      if (requestId === requestSeqRef.current) {
+        toast.error("Failed to load activity feed");
+      }
     } finally {
-      setIsLoading(false);
+      if (requestId === requestSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   };
 
   useEffect(() => {
     let active = true;
+    const requestId = ++requestSeqRef.current;
     const init = async () => {
       try {
         const res = await fetch("/api/activity?limit=200");
         if (!res.ok) throw new Error("Failed");
         const payload = await res.json();
-        if (active) setActivities(payload.items ?? []);
+        if (active && requestId === requestSeqRef.current) {
+          setActivities(payload.items ?? []);
+        }
       } catch {
-        if (active) toast.error("Failed to load activity feed");
+        if (active && requestId === requestSeqRef.current) {
+          toast.error("Failed to load activity feed");
+        }
       } finally {
-        if (active) setIsLoading(false);
+        if (active && requestId === requestSeqRef.current) {
+          setIsLoading(false);
+        }
       }
     };
     void init();
@@ -107,14 +132,46 @@ export default function ActivityPage() {
     };
   }, []);
 
-  const applyDateFilter = () => {
+  const runFilteredLoad = (next?: { from?: string; to?: string; action?: string; q?: string }) => {
+    const from = next?.from !== undefined ? next.from : fromDate;
+    const to = next?.to !== undefined ? next.to : toDate;
+    const action = next?.action !== undefined ? next.action : actionFilter;
+    const q = next?.q !== undefined ? next.q : searchQuery;
+
+    if (from && to && from > to) {
+      toast.error("From Date cannot be after To Date");
+      return;
+    }
+
     setIsLoading(true);
-    void loadActivity(fromDate || undefined, toDate || undefined);
+    void loadActivity({
+      from: from || undefined,
+      to: to || undefined,
+      action: action || undefined,
+      q: q.trim() || undefined,
+    });
   };
 
-  const clearDateFilter = () => {
+  const handleFromDateChange = (nextFrom: string) => {
+    setFromDate(nextFrom);
+    runFilteredLoad({ from: nextFrom });
+  };
+
+  const handleToDateChange = (nextTo: string) => {
+    setToDate(nextTo);
+    runFilteredLoad({ to: nextTo });
+  };
+
+  const handleActionChange = (nextAction: string) => {
+    setActionFilter(nextAction);
+    runFilteredLoad({ action: nextAction });
+  };
+
+  const clearFilter = () => {
     setFromDate("");
     setToDate("");
+    setActionFilter("");
+    setSearchQuery("");
     setIsLoading(true);
     void loadActivity();
   };
@@ -128,26 +185,56 @@ export default function ActivityPage() {
         </p>
       </div>
 
-      <div className="rounded-xl border border-zinc-300 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
-        <div className="flex flex-wrap items-end gap-3">
-          <div>
-            <label className="mb-1 block text-sm text-zinc-600 dark:text-zinc-400">From Date</label>
-            <Input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          runFilteredLoad();
+        }}
+        className="rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-xs dark:border-zinc-800 dark:bg-zinc-900"
+      >
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-end">
+          <div className="min-w-48 flex-1">
+            <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Search</label>
+            <Input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search description or user..."
+            />
           </div>
           <div>
-            <label className="mb-1 block text-sm text-zinc-600 dark:text-zinc-400">To Date</label>
-            <Input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
+            <label htmlFor="activity-action-filter" className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400">Action</label>
+            <select
+              id="activity-action-filter"
+              className="flex h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
+              value={actionFilter}
+              onChange={(e) => handleActionChange(e.target.value)}
+            >
+              <option value="">All Actions</option>
+              {Object.entries(ACTION_LABELS).map(([key, label]) => (
+                <option key={key} value={key}>{label}</option>
+              ))}
+            </select>
           </div>
-          <Button onClick={applyDateFilter}>Apply Filter</Button>
-          <Button variant="secondary" onClick={clearDateFilter}>Clear</Button>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400">From Date</label>
+            <Input type="date" value={fromDate} onChange={(e) => handleFromDateChange(e.target.value)} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400">To Date</label>
+            <Input type="date" value={toDate} onChange={(e) => handleToDateChange(e.target.value)} />
+          </div>
+          <div className="flex gap-2">
+            <Button type="submit">Apply Filter</Button>
+            <Button type="button" variant="secondary" onClick={clearFilter}>Clear</Button>
+          </div>
         </div>
-      </div>
+      </form>
 
-      <div className="rounded-xl border border-zinc-300 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+      <div className="rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
         {isLoading ? (
-          <div className="text-zinc-600 dark:text-zinc-400">Loading activities...</div>
+          <TableSkeleton rows={6} />
         ) : activities.length === 0 ? (
-          <div className="text-zinc-600 dark:text-zinc-400">No activity logged yet.</div>
+          <div className="py-8 text-center text-sm text-zinc-500">No matching activity found.</div>
         ) : (
           <div className="space-y-3">
             {activities.map((activity) => (

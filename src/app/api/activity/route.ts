@@ -14,20 +14,35 @@ export async function GET(request: NextRequest) {
   const offsetRaw = Number(searchParams.get("offset") ?? "0");
   const from = searchParams.get("from");
   const to = searchParams.get("to");
+  const action = searchParams.get("action");
+  const q = searchParams.get("q")?.trim();
   const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(limitRaw, 1), 200) : 50;
   const offset = Number.isFinite(offsetRaw) ? Math.max(offsetRaw, 0) : 0;
 
   const createdAt: { gte?: Date; lte?: Date } = {};
   if (from) {
-    const fromDate = new Date(`${from}T00:00:00.000Z`);
+    const fromDate = from.includes("T") ? new Date(from) : new Date(`${from}T00:00:00.000Z`);
     if (!Number.isNaN(fromDate.getTime())) createdAt.gte = fromDate;
   }
   if (to) {
-    const toDate = new Date(`${to}T23:59:59.999Z`);
+    const toDate = to.includes("T") ? new Date(to) : new Date(`${to}T23:59:59.999Z`);
     if (!Number.isNaN(toDate.getTime())) createdAt.lte = toDate;
   }
 
-  const where = Object.keys(createdAt).length > 0 ? { createdAt } : undefined;
+  const where = {
+    ...(Object.keys(createdAt).length > 0 ? { createdAt } : {}),
+    ...(action ? { action } : {}),
+    ...(q
+      ? {
+          OR: [
+            { description: { contains: q, mode: "insensitive" as const } },
+            { actor: { firstName: { contains: q, mode: "insensitive" as const } } },
+            { actor: { lastName: { contains: q, mode: "insensitive" as const } } },
+            { actor: { email: { contains: q, mode: "insensitive" as const } } },
+          ],
+        }
+      : {}),
+  };
 
   const [activities, total] = await Promise.all([
     prisma.activityLog.findMany({

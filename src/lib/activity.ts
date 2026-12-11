@@ -12,14 +12,18 @@ type LogActivityInput = {
 };
 
 export async function logActivity(db: ActivityDb, input: LogActivityInput) {
-  await db.activityLog.create({
-    data: {
-      action: input.action,
-      entityType: input.entityType,
-      entityId: input.entityId,
-      description: input.description,
-      actorId: input.actorId,
-      metadata: input.metadata,
-    },
-  });
+  try {
+    await db.activityLog.create({
+      data: {
+        action: input.action,
+        entityType: input.entityType,
+        entityId: input.entityId,
+        description: input.description,
+        actorId: input.actorId,
+        metadata: input.metadata,
+      },
+    });
+  } catch (error) {
+    console.error("Failed to record activity log:", error);
+  }
 }

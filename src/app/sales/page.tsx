@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
@@ -36,6 +36,12 @@ export default function PosPage() {
   const [isSearching, setIsSearching] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [receipt, setReceipt] = useState<CompletedReceipt | null>(null);
+  const searchSeqRef = useRef(0);
+  const selectedBranchRef = useRef(selectedBranchId);
+
+  useEffect(() => {
+    selectedBranchRef.current = selectedBranchId;
+  }, [selectedBranchId]);
 
   useEffect(() => {
     if (!isSuperAdmin) return;
@@ -62,27 +68,39 @@ export default function PosPage() {
   }, [isSuperAdmin]);
 
   const handleBranchChange = (nextBranchId: string) => {
+    if (isProcessing) return;
+    searchSeqRef.current += 1;
+    selectedBranchRef.current = nextBranchId;
     setSelectedBranchId(nextBranchId);
     setCart([]);
     setSearchResults([]);
+    setIsSearching(false);
   };
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = searchQuery.trim();
     if (!trimmed) return;
-    if (isSuperAdmin && !selectedBranchId) {
+    const branchAtRequest = selectedBranchRef.current;
+    if (isSuperAdmin && !branchAtRequest) {
       toast.error("Select a branch first");
       return;
     }
 
+    const requestId = ++searchSeqRef.current;
     setIsSearching(true);
     try {
       const params = new URLSearchParams({ q: trimmed });
-      if (isSuperAdmin && selectedBranchId) params.set("branchId", selectedBranchId);
+      if (isSuperAdmin && branchAtRequest) params.set("branchId", branchAtRequest);
       const res = await fetch(`/api/stock/search?${params.toString()}`);
+      if (requestId !== searchSeqRef.current || (isSuperAdmin && branchAtRequest !== selectedBranchRef.current)) {
+        return;
+      }
       if (res.ok) {
         const results: StockItem[] = await res.json();
+        if (requestId !== searchSeqRef.current || (isSuperAdmin && branchAtRequest !== selectedBranchRef.current)) {
+          return;
+        }
         if (results.length === 1 && results[0].barcode === trimmed && results[0].quantity > 0) {
           addToCart(results[0]);
           setSearchResults([]);
@@ -94,9 +112,13 @@ export default function PosPage() {
         toast.error("Failed to search stock");
       }
     } catch {
-      toast.error("Error occurred while searching");
+      if (requestId === searchSeqRef.current) {
+        toast.error("Error occurred while searching");
+      }
     } finally {
-      setIsSearching(false);
+      if (requestId === searchSeqRef.current) {
+        setIsSearching(false);
+      }
     }
   };
 
@@ -192,7 +214,8 @@ export default function PosPage() {
               <Building2 className="h-4 w-4 text-indigo-500" />
               <select
                 aria-label="Selling branch"
-                className="bg-transparent text-sm font-medium text-zinc-900 outline-none dark:text-zinc-100"
+                disabled={isProcessing}
+                className="bg-transparent text-sm font-medium text-zinc-900 outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:text-zinc-100"
                 value={selectedBranchId}
                 onChange={(e) => handleBranchChange(e.target.value)}
               >

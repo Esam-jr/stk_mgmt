@@ -164,7 +164,11 @@ export async function POST(request: NextRequest) {
     );
 
     if (activityEntries.length > 0) {
-      await prisma.activityLog.createMany({ data: activityEntries });
+      try {
+        await prisma.activityLog.createMany({ data: activityEntries });
+      } catch (activityError) {
+        console.error("Failed to record sale activity:", activityError);
+      }
     }
 
     return Response.json({ sales: saleRecords }, { status: 201 });

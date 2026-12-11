@@ -1,12 +1,16 @@
 import { cn } from "@/lib/utils";
 
-export function Skeleton({ className }: { className?: string }) {
+export function Skeleton({
+  className,
+  ...props
+}: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
       className={cn(
         "animate-pulse rounded-xl bg-zinc-200/80 dark:bg-zinc-800/80",
         className
       )}
+      {...props}
     />
   );
 }
@@ -33,10 +37,15 @@ export function DashboardSkeleton() {
 
 export function TableSkeleton({ rows = 5 }: { rows?: number }) {
   return (
-    <div className="space-y-3 rounded-2xl border border-zinc-200/80 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
-      <Skeleton className="h-10 w-full" />
+    <div
+      role="status"
+      aria-live="polite"
+      className="space-y-3 rounded-2xl border border-zinc-200/80 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900"
+    >
+      <span className="sr-only">Loading...</span>
+      <Skeleton className="h-10 w-full" aria-hidden="true" />
       {Array.from({ length: rows }).map((_, i) => (
-        <Skeleton key={i} className="h-12 w-full" />
+        <Skeleton key={i} className="h-12 w-full" aria-hidden="true" />
       ))}
     </div>
   );
