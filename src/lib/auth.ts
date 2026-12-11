@@ -49,7 +49,8 @@ export const auth = betterAuth({
   },
   session: {
     cookieCache: {
-      enabled: false,
+      enabled: true,
+      maxAge: 60, // 60s cache avoids DB hit on every navigation while keeping role changes fresh
     },
   },
 });

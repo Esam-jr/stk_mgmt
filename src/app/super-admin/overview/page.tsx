@@ -13,6 +13,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import toast from "react-hot-toast";
+import { DashboardSkeleton } from "@/components/ui/Skeleton";
 
 type StockSummary = {
   totalItems: number;
@@ -46,22 +47,14 @@ export default function SuperAdminOverviewPage() {
     const fetchOverview = async () => {
       setIsLoading(true);
       try {
-        const [usersRes, branchesRes, transfersRes, stockRes, activityRes] = await Promise.all([
-          fetch("/api/users"),
-          fetch("/api/branches"),
-          fetch("/api/transfer"),
-          fetch("/api/reports/stock"),
-          fetch("/api/activity?limit=8"),
-        ]);
-
-        if (usersRes.ok) setUsersCount((await usersRes.json()).length);
-        if (branchesRes.ok) setBranchesCount((await branchesRes.json()).length);
-        if (transfersRes.ok) setTransfersCount((await transfersRes.json()).length);
-        if (stockRes.ok) setStockSummary(await stockRes.json());
-        if (activityRes.ok) {
-          const payload = await activityRes.json();
-          setRecentActivity(payload.items ?? []);
-        }
+        const res = await fetch("/api/overview");
+        if (!res.ok) throw new Error("Failed");
+        const payload = await res.json();
+        setUsersCount(payload.usersCount ?? 0);
+        setBranchesCount(payload.branchesCount ?? 0);
+        setTransfersCount(payload.transfersCount ?? 0);
+        setStockSummary(payload.stockSummary ?? null);
+        setRecentActivity(payload.recentActivity ?? []);
       } catch {
         toast.error("Failed to load overview");
       } finally {
@@ -72,7 +65,7 @@ export default function SuperAdminOverviewPage() {
     fetchOverview();
   }, []);
 
-  if (isLoading) return <div className="text-zinc-600 dark:text-zinc-400">Loading overview...</div>;
+  if (isLoading) return <DashboardSkeleton />;
 
   return (
     <div className="space-y-6">

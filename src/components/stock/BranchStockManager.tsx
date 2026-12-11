@@ -6,6 +6,8 @@ import { useParams } from "next/navigation";
 import { DataTable } from "@/components/ui/DataTable";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { TableSkeleton } from "@/components/ui/Skeleton";
 import { Input } from "@/components/ui/Input";
 import { Download, Eye, Pencil, Tags, Trash2, Upload } from "lucide-react";
 import toast from "react-hot-toast";
@@ -61,9 +63,9 @@ const emptyStockForm = {
   brand: "",
   size: "",
   color: "",
-  quantity: 0,
-  priceIn: 0,
-  sellingPrice: 0,
+  quantity: "",
+  priceIn: "",
+  sellingPrice: "",
 };
 
 function normalize(value: unknown) {
@@ -88,8 +90,10 @@ function findCatalogId(items: CatalogItem[], value: string) {
   return items.find((item) => item.id === value || normalizeKey(item.name) === normalized)?.id ?? "";
 }
 
-function hasValidPricePair(formData: { priceIn: number; sellingPrice: number }) {
-  return formData.sellingPrice > formData.priceIn;
+function hasValidPricePair(formData: { priceIn: string; sellingPrice: string }) {
+  const priceIn = Number(formData.priceIn);
+  const sellingPrice = Number(formData.sellingPrice);
+  return Number.isFinite(priceIn) && Number.isFinite(sellingPrice) && priceIn > 0 && sellingPrice > priceIn;
 }
 
 export function BranchStockManager({ backHref, canManageCatalog = false }: BranchStockManagerProps) {
@@ -107,7 +111,8 @@ export function BranchStockManager({ backHref, canManageCatalog = false }: Branc
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
   const [isCatalogModalOpen, setIsCatalogModalOpen] = useState(false);
-  const [isDeletingId, setIsDeletingId] = useState<string | null>(null);
+  const [stockToDelete, setStockToDelete] = useState<Stock | null>(null);
+  const [isDeletingStock, setIsDeletingStock] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [activeStock, setActiveStock] = useState<Stock | null>(null);
@@ -188,6 +193,9 @@ export function BranchStockManager({ backHref, canManageCatalog = false }: Branc
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...formData,
+          quantity: Number(formData.quantity),
+          priceIn: Number(formData.priceIn),
+          sellingPrice: Number(formData.sellingPrice),
           branchId,
           color: formData.color || null,
         }),
@@ -219,9 +227,9 @@ export function BranchStockManager({ backHref, canManageCatalog = false }: Branc
       brand: stock.brand,
       size: stock.size,
       color: stock.color || "",
-      quantity: stock.quantity,
-      priceIn: stock.priceIn,
-      sellingPrice: stock.sellingPrice,
+      quantity: String(stock.quantity),
+      priceIn: String(stock.priceIn),
+      sellingPrice: String(stock.sellingPrice),
     });
     setIsEditModalOpen(true);
   };
@@ -238,7 +246,12 @@ export function BranchStockManager({ backHref, canManageCatalog = false }: Branc
       const res = await fetch(`/api/stock/${activeStock.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(editFormData),
+        body: JSON.stringify({
+          ...editFormData,
+          quantity: Number(editFormData.quantity),
+          priceIn: Number(editFormData.priceIn),
+          sellingPrice: Number(editFormData.sellingPrice),
+        }),
       });
       if (!res.ok) throw new Error(await res.text());
       toast.success("Stock updated successfully");
@@ -252,19 +265,19 @@ export function BranchStockManager({ backHref, canManageCatalog = false }: Branc
     }
   };
 
-  const handleDelete = async (stock: Stock) => {
-    const shouldDelete = window.confirm(`Delete ${stock.brand} ${stock.name} (${stock.size}${stock.color ? `/${stock.color}` : ""})?`);
-    if (!shouldDelete) return;
-    setIsDeletingId(stock.id);
+  const confirmDeleteStock = async () => {
+    if (!stockToDelete) return;
+    setIsDeletingStock(true);
     try {
-      const res = await fetch(`/api/stock/${stock.id}`, { method: "DELETE" });
+      const res = await fetch(`/api/stock/${stockToDelete.id}`, { method: "DELETE" });
       if (!res.ok) throw new Error(await res.text());
       toast.success("Stock deleted successfully");
+      setStockToDelete(null);
       fetchBranchData();
     } catch {
       toast.error("Failed to delete stock");
     } finally {
-      setIsDeletingId(null);
+      setIsDeletingStock(false);
     }
   };
 
@@ -454,9 +467,7 @@ export function BranchStockManager({ backHref, canManageCatalog = false }: Branc
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => handleDelete(s)}
-            isLoading={isDeletingId === s.id}
-            disabled={isDeletingId === s.id}
+            onClick={() => setStockToDelete(s)}
             title="Delete stock"
           >
             <Trash2 className="h-4 w-4 text-red-500" />
@@ -505,7 +516,7 @@ export function BranchStockManager({ backHref, canManageCatalog = false }: Branc
       </div>
 
       {isLoading ? (
-        <div className="text-zinc-600 dark:text-zinc-400">Loading...</div>
+        <TableSkeleton />
       ) : (
         <>
           {branchStats && (
@@ -550,7 +561,7 @@ export function BranchStockManager({ backHref, canManageCatalog = false }: Branc
 
       <Modal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} title="Create New Stock Item">
         <form onSubmit={handleSubmit} className="space-y-4">
-          <p className="text-xs text-zinc-500">Stock code is auto-generated as a unique 3-digit number.</p>
+          <p className="text-xs text-zinc-500">Stock code is auto-generated as a unique 6-digit barcode.</p>
           <StockFormFields
             formData={formData}
             setFormData={setFormData}
@@ -647,6 +658,15 @@ export function BranchStockManager({ backHref, canManageCatalog = false }: Branc
           </div>
         )}
       </Modal>
+
+      <ConfirmModal
+        isOpen={!!stockToDelete}
+        onClose={() => setStockToDelete(null)}
+        onConfirm={confirmDeleteStock}
+        title="Delete Stock Item"
+        description={`Are you sure you want to remove ${stockToDelete ? `${stockToDelete.brand} ${stockToDelete.name} (${stockToDelete.size}${stockToDelete.color ? `/${stockToDelete.color}` : ""})` : "this item"}?`}
+        isLoading={isDeletingStock}
+      />
     </div>
   );
 }
@@ -709,10 +729,10 @@ function StockFormFields({
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
           <label className="mb-1 block text-sm text-zinc-600 dark:text-zinc-400">Size</label>
-          <Input required value={formData.size} onChange={(e) => setFormData({ ...formData, size: e.target.value })} />
+          <Input required value={formData.size} onChange={(e) => setFormData({ ...formData, size: e.target.value })} placeholder="e.g. M, 42" />
         </div>
         <div>
           <label className="mb-1 block text-sm text-zinc-600 dark:text-zinc-400">Quantity</label>
@@ -720,22 +740,24 @@ function StockFormFields({
             type="number"
             required
             min={0}
+            placeholder="e.g. 25"
             value={formData.quantity}
-            onChange={(e) => setFormData({ ...formData, quantity: Number(e.target.value) })}
+            onChange={(e) => setFormData({ ...formData, quantity: e.target.value })}
           />
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
           <label className="mb-1 block text-sm text-zinc-600 dark:text-zinc-400">Buy Price</label>
           <Input
             type="number"
             step="0.01"
             required
-            min={0}
+            min={0.01}
+            placeholder="0.00"
             value={formData.priceIn}
-            onChange={(e) => setFormData({ ...formData, priceIn: Number(e.target.value) })}
+            onChange={(e) => setFormData({ ...formData, priceIn: e.target.value })}
           />
         </div>
         <div>
@@ -744,13 +766,14 @@ function StockFormFields({
             type="number"
             step="0.01"
             required
-            min={0}
+            min={0.01}
+            placeholder="0.00"
             value={formData.sellingPrice}
-            onChange={(e) => setFormData({ ...formData, sellingPrice: Number(e.target.value) })}
+            onChange={(e) => setFormData({ ...formData, sellingPrice: e.target.value })}
           />
         </div>
       </div>
-      {!hasValidPricePair(formData) && formData.priceIn > 0 && formData.sellingPrice > 0 && (
+      {!hasValidPricePair(formData) && Number(formData.priceIn) > 0 && Number(formData.sellingPrice) > 0 && (
         <p className="text-xs text-red-500">Sell price must be higher than buy price.</p>
       )}
     </>

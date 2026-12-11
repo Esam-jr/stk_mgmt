@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowRightLeft,
   BarChart3,
@@ -15,6 +15,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import toast from "react-hot-toast";
+import { DashboardSkeleton } from "@/components/ui/Skeleton";
 
 type StockSummary = {
   totalItems: number;
@@ -51,22 +52,25 @@ type TransferRecord = {
 export default function MainAdminOverviewPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [stockSummary, setStockSummary] = useState<StockSummary | null>(null);
-  const [sales, setSales] = useState<SaleRecord[]>([]);
-  const [transfers, setTransfers] = useState<TransferRecord[]>([]);
+  const [salesCount, setSalesCount] = useState(0);
+  const [salesRevenue, setSalesRevenue] = useState(0);
+  const [transfersCount, setTransfersCount] = useState(0);
+  const [recentSales, setRecentSales] = useState<SaleRecord[]>([]);
+  const [recentTransfers, setRecentTransfers] = useState<TransferRecord[]>([]);
 
   useEffect(() => {
     const fetchOverview = async () => {
       setIsLoading(true);
       try {
-        const [stockRes, salesRes, transferRes] = await Promise.all([
-          fetch("/api/reports/stock"),
-          fetch("/api/sales"),
-          fetch("/api/transfer"),
-        ]);
-
-        if (stockRes.ok) setStockSummary(await stockRes.json());
-        if (salesRes.ok) setSales(await salesRes.json());
-        if (transferRes.ok) setTransfers(await transferRes.json());
+        const res = await fetch("/api/overview");
+        if (!res.ok) throw new Error("Failed");
+        const payload = await res.json();
+        setStockSummary(payload.stockSummary ?? null);
+        setSalesCount(payload.salesCount ?? 0);
+        setSalesRevenue(payload.salesRevenue ?? 0);
+        setTransfersCount(payload.transfersCount ?? 0);
+        setRecentSales(payload.recentSales ?? []);
+        setRecentTransfers(payload.recentTransfers ?? []);
       } catch {
         toast.error("Failed to load overview dashboard");
       } finally {
@@ -77,23 +81,8 @@ export default function MainAdminOverviewPage() {
     fetchOverview();
   }, []);
 
-  const salesRevenue = useMemo(
-    () =>
-      sales.reduce((acc, sale) => {
-        const returned = sale.saleReturns?.reduce((sum, r) => sum + r.quantity, 0) ?? 0;
-        const netQty = Math.max(0, sale.quantity - returned);
-        const unitPrice =
-          Number(sale.unitPrice) > 0 ? Number(sale.unitPrice) : Number(sale.productVariant.product.sellingPrice);
-        return acc + netQty * unitPrice;
-      }, 0),
-    [sales]
-  );
-
-  const recentSales = useMemo(() => sales.slice(0, 5), [sales]);
-  const recentTransfers = useMemo(() => transfers.slice(0, 5), [transfers]);
-
   if (isLoading) {
-    return <div className="text-zinc-600 dark:text-zinc-400">Loading overview...</div>;
+    return <DashboardSkeleton />;
   }
 
   return (
@@ -143,7 +132,7 @@ export default function MainAdminOverviewPage() {
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <div className="rounded-xl border border-zinc-300 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
           <p className="text-xs uppercase tracking-wide text-zinc-500">Sales Transactions</p>
-          <p className="mt-1 text-2xl font-semibold text-zinc-900 dark:text-zinc-100">{sales.length}</p>
+          <p className="mt-1 text-2xl font-semibold text-zinc-900 dark:text-zinc-100">{salesCount}</p>
         </div>
         <div className="rounded-xl border border-zinc-300 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
           <p className="text-xs uppercase tracking-wide text-zinc-500">Sales Revenue</p>
@@ -151,7 +140,7 @@ export default function MainAdminOverviewPage() {
         </div>
         <div className="rounded-xl border border-zinc-300 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
           <p className="text-xs uppercase tracking-wide text-zinc-500">Transfers Logged</p>
-          <p className="mt-1 text-2xl font-semibold text-zinc-900 dark:text-zinc-100">{transfers.length}</p>
+          <p className="mt-1 text-2xl font-semibold text-zinc-900 dark:text-zinc-100">{transfersCount}</p>
         </div>
       </div>
 

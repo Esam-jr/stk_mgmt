@@ -86,22 +86,10 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) return Response.json({ error: parsed.error.flatten() }, { status: 400 });
 
   try {
-    const stock = await prisma.$transaction(async (tx) => {
-      const product = await tx.product.findFirst({
-        where: {
-          name: parsed.data.name,
-          brandId: parsed.data.brandId,
-          categoryId: parsed.data.categoryId,
-          branchId: parsed.data.branchId,
-          priceIn: parsed.data.priceIn,
-          sellingPrice: parsed.data.sellingPrice,
-        },
-      });
-
-      const productRecord =
-        product ??
-        (await tx.product.create({
-          data: {
+    const stock = await prisma.$transaction(
+      async (tx) => {
+        const product = await tx.product.findFirst({
+          where: {
             name: parsed.data.name,
             brandId: parsed.data.brandId,
             categoryId: parsed.data.categoryId,
@@ -109,74 +97,89 @@ export async function POST(request: NextRequest) {
             priceIn: parsed.data.priceIn,
             sellingPrice: parsed.data.sellingPrice,
           },
-        }));
+        });
 
-      const normalizedColor = parsed.data.color || null;
-      const existingInactive = await tx.productVariant.findFirst({
-        where: {
-          productId: productRecord.id,
-          size: parsed.data.size,
-          color: normalizedColor,
-          isActive: false,
-        },
-      });
-
-      const variant = existingInactive
-        ? await tx.productVariant.update({
-            where: { id: existingInactive.id },
+        const productRecord =
+          product ??
+          (await tx.product.create({
             data: {
-              isActive: true,
-              quantity: parsed.data.quantity,
-              ...(parsed.data.barcode ? { barcode: parsed.data.barcode } : {}),
+              name: parsed.data.name,
+              brandId: parsed.data.brandId,
+              categoryId: parsed.data.categoryId,
+              branchId: parsed.data.branchId,
+              priceIn: parsed.data.priceIn,
+              sellingPrice: parsed.data.sellingPrice,
             },
-            include: {
-              product: { include: { category: true, brand: true, branch: true } },
-            },
-          })
-        : await tx.productVariant.create({
-            data: {
-              productId: productRecord.id,
-              size: parsed.data.size,
-              color: normalizedColor,
-              quantity: parsed.data.quantity,
-              barcode: parsed.data.barcode || (await generateUniqueBarcode(tx)),
-            },
-            include: {
-              product: { include: { category: true, brand: true, branch: true } },
-            },
-          });
+          }));
 
-      await logActivity(tx, {
-        action: "STOCK_CREATE",
-        entityType: "ProductVariant",
-        entityId: variant.id,
-        actorId: session.user.id,
-        description: `Added stock variant ${variant.product.brand.name} ${variant.product.name} (${variant.size}${variant.color ? `/${variant.color}` : ""})`,
-        metadata: {
-          branchId: variant.product.branchId,
+        const normalizedColor = parsed.data.color || null;
+        const existingInactive = await tx.productVariant.findFirst({
+          where: {
+            productId: productRecord.id,
+            size: parsed.data.size,
+            color: normalizedColor,
+            isActive: false,
+          },
+        });
+
+        const variant = existingInactive
+          ? await tx.productVariant.update({
+              where: { id: existingInactive.id },
+              data: {
+                isActive: true,
+                quantity: parsed.data.quantity,
+                ...(parsed.data.barcode ? { barcode: parsed.data.barcode } : {}),
+              },
+              include: {
+                product: { include: { category: true, brand: true, branch: true } },
+              },
+            })
+          : await tx.productVariant.create({
+              data: {
+                productId: productRecord.id,
+                size: parsed.data.size,
+                color: normalizedColor,
+                quantity: parsed.data.quantity,
+                barcode: parsed.data.barcode || (await generateUniqueBarcode(tx)),
+              },
+              include: {
+                product: { include: { category: true, brand: true, branch: true } },
+              },
+            });
+
+        return {
+          id: variant.id,
+          productId: variant.productId,
+          name: variant.product.name,
+          brand: variant.product.brand.name,
+          brandId: variant.product.brandId,
+          category: variant.product.category.name,
+          categoryId: variant.product.categoryId,
+          size: variant.size,
+          color: variant.color,
           quantity: variant.quantity,
-        },
-      });
+          barcode: variant.barcode,
+          priceIn: Number(variant.product.priceIn),
+          sellingPrice: Number(variant.product.sellingPrice),
+          branchId: variant.product.branchId,
+          branch: variant.product.branch,
+          createdAt: variant.createdAt,
+          updatedAt: variant.updatedAt,
+        };
+      },
+      { maxWait: 10000, timeout: 15000 }
+    );
 
-      return {
-        id: variant.id,
-        productId: variant.productId,
-        name: variant.product.name,
-        brand: variant.product.brand.name,
-        brandId: variant.product.brandId,
-        category: variant.product.category.name,
-        categoryId: variant.product.categoryId,
-        size: variant.size,
-        color: variant.color,
-        quantity: variant.quantity,
-        barcode: variant.barcode,
-        priceIn: Number(variant.product.priceIn),
-        sellingPrice: Number(variant.product.sellingPrice),
-        branchId: variant.product.branchId,
-        branch: variant.product.branch,
-        createdAt: variant.createdAt,
-        updatedAt: variant.updatedAt,
-      };
+    await logActivity(prisma, {
+      action: "STOCK_CREATE",
+      entityType: "ProductVariant",
+      entityId: stock.id,
+      actorId: session.user.id,
+      description: `Added stock variant ${stock.brand} ${stock.name} (${stock.size}${stock.color ? `/${stock.color}` : ""})`,
+      metadata: {
+        branchId: stock.branchId,
+        quantity: stock.quantity,
+      },
     });
 
     return Response.json(stock, { status: 201 });

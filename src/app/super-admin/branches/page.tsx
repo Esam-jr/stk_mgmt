@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { DataTable } from "@/components/ui/DataTable";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { TableSkeleton } from "@/components/ui/Skeleton";
 import { Input } from "@/components/ui/Input";
 import { Building2, Edit2, MapPin, PlusCircle, Trash2 } from "lucide-react";
 import toast from "react-hot-toast";
@@ -15,7 +17,8 @@ export default function BranchesPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingBranchId, setEditingBranchId] = useState<string | null>(null);
-  const [isDeletingId, setIsDeletingId] = useState<string | null>(null);
+  const [branchToDelete, setBranchToDelete] = useState<Branch | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   // Form state
   const [formData, setFormData] = useState({ name: "", location: "" });
@@ -62,21 +65,22 @@ export default function BranchesPage() {
     setIsModalOpen(true);
   };
 
-  const handleDelete = async (branch: Branch) => {
-    if (!confirm(`Delete branch "${branch.name}"?`)) return;
-    setIsDeletingId(branch.id);
+  const confirmDelete = async () => {
+    if (!branchToDelete) return;
+    setIsDeleting(true);
     try {
-      const res = await fetch(`/api/branches/${branch.id}`, { method: "DELETE" });
+      const res = await fetch(`/api/branches/${branchToDelete.id}`, { method: "DELETE" });
       if (!res.ok) {
         const payload = await res.json().catch(() => null);
         throw new Error(payload?.error || "Failed to delete branch");
       }
       toast.success("Branch deleted successfully");
+      setBranchToDelete(null);
       void fetchData();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to delete branch");
     } finally {
-      setIsDeletingId(null);
+      setIsDeleting(false);
     }
   };
 
@@ -120,8 +124,7 @@ export default function BranchesPage() {
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => handleDelete(b)}
-            isLoading={isDeletingId === b.id}
+            onClick={() => setBranchToDelete(b)}
             title="Delete branch"
           >
             <Trash2 className="h-4 w-4 text-red-400" />
@@ -165,10 +168,19 @@ export default function BranchesPage() {
       </div>
 
       {isLoading ? (
-        <div className="text-zinc-600 dark:text-zinc-400">Loading...</div>
+        <TableSkeleton />
       ) : (
-        <DataTable columns={columns} data={branches} className="rounded-xl shadow-sm" />
+        <DataTable columns={columns} data={branches} className="rounded-2xl shadow-xs" />
       )}
+
+      <ConfirmModal
+        isOpen={!!branchToDelete}
+        onClose={() => setBranchToDelete(null)}
+        onConfirm={confirmDelete}
+        title="Delete Branch"
+        description={`Are you sure you want to delete "${branchToDelete?.name ?? ""}"? This action cannot be undone.`}
+        isLoading={isDeleting}
+      />
 
       <Modal
         isOpen={isModalOpen}

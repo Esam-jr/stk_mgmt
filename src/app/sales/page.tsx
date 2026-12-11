@@ -1,12 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
-import { Search, ShoppingCart, CreditCard, Banknote, Printer } from "lucide-react";
+import { useSession } from "@/lib/auth-client";
+import { Search, ShoppingCart, CreditCard, Banknote, Printer, Building2 } from "lucide-react";
 import toast from "react-hot-toast";
 
+type Branch = { id: string; name: string; location?: string | null };
 type StockItem = {
   id: string; barcode: string; name: string; brand: string; category: string; size: string; color?: string | null;
   quantity: number; sellingPrice: number;
@@ -17,9 +19,16 @@ type CompletedReceipt = {
   paymentMethod: "CASH" | "TRANSFER";
   totalAmount: number;
   createdAt: string;
+  branchName?: string;
 };
 
 export default function PosPage() {
+  const { data: session } = useSession();
+  const role = (session?.user as { role?: string } | undefined)?.role;
+  const isSuperAdmin = role === "SUPER_ADMIN";
+
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [selectedBranchId, setSelectedBranchId] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<StockItem[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -28,14 +37,50 @@ export default function PosPage() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [receipt, setReceipt] = useState<CompletedReceipt | null>(null);
 
+  useEffect(() => {
+    if (!isSuperAdmin) return;
+    let active = true;
+    const loadBranches = async () => {
+      try {
+        const res = await fetch("/api/branches");
+        if (!res.ok) return;
+        const data: Branch[] = await res.json();
+        if (active) {
+          setBranches(data);
+          if (data.length > 0) {
+            setSelectedBranchId((prev) => prev || data[0].id);
+          }
+        }
+      } catch {
+        if (active) toast.error("Failed to load branches");
+      }
+    };
+    void loadBranches();
+    return () => {
+      active = false;
+    };
+  }, [isSuperAdmin]);
+
+  const handleBranchChange = (nextBranchId: string) => {
+    setSelectedBranchId(nextBranchId);
+    setCart([]);
+    setSearchResults([]);
+  };
+
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = searchQuery.trim();
     if (!trimmed) return;
+    if (isSuperAdmin && !selectedBranchId) {
+      toast.error("Select a branch first");
+      return;
+    }
 
     setIsSearching(true);
     try {
-      const res = await fetch(`/api/stock/search?q=${encodeURIComponent(trimmed)}`);
+      const params = new URLSearchParams({ q: trimmed });
+      if (isSuperAdmin && selectedBranchId) params.set("branchId", selectedBranchId);
+      const res = await fetch(`/api/stock/search?${params.toString()}`);
       if (res.ok) {
         const results: StockItem[] = await res.json();
         if (results.length === 1 && results[0].barcode === trimmed && results[0].quantity > 0) {
@@ -91,28 +136,35 @@ export default function PosPage() {
 
   const handleCheckout = async () => {
     if (cart.length === 0) return toast.error("Cart is empty");
+    if (isSuperAdmin && !selectedBranchId) return toast.error("Select a branch first");
     setIsProcessing(true);
-    
+
     try {
       const items = cart.map(item => ({ productVariantId: item.id, quantity: item.cartQty }));
       const res = await fetch("/api/sales", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items, paymentMethod }),
+        body: JSON.stringify({
+          items,
+          paymentMethod,
+          ...(isSuperAdmin ? { branchId: selectedBranchId } : {}),
+        }),
       });
-      
+
       if (!res.ok) {
         const payload = await res.json().catch(() => null);
         throw new Error(payload?.error || "Sale failed");
       }
       const snapshotItems = [...cart];
       const snapshotTotal = snapshotItems.reduce((acc, item) => acc + item.sellingPrice * item.cartQty, 0);
+      const selectedBranchName = branches.find((b) => b.id === selectedBranchId)?.name;
       toast.success("Sale completed successfully!");
       setReceipt({
         items: snapshotItems,
         paymentMethod,
         totalAmount: snapshotTotal,
         createdAt: new Date().toLocaleString(),
+        branchName: selectedBranchName,
       });
       setCart([]);
       setSearchResults([]);
@@ -129,30 +181,50 @@ export default function PosPage() {
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-zinc-900 dark:text-white">Point of Sale</h1>
-          <p className="text-sm text-zinc-600 dark:text-zinc-400">Search products, adjust quantities, and checkout quickly.</p>
+          <p className="text-sm text-zinc-600 dark:text-zinc-400">Search products, scan barcodes, and checkout quickly.</p>
         </div>
-        <div className="grid grid-cols-2 gap-2">
-          <div className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-center dark:border-zinc-800 dark:bg-zinc-900">
-            <p className="text-xs text-zinc-500">Items</p>
-            <p className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">{totalItems}</p>
-          </div>
-          <div className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-center dark:border-zinc-800 dark:bg-zinc-900">
-            <p className="text-xs text-zinc-500">Total</p>
-            <p className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">${totalAmount.toFixed(2)}</p>
+        <div className="flex flex-wrap items-center gap-3">
+          {isSuperAdmin && (
+            <div className="flex items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
+              <Building2 className="h-4 w-4 text-indigo-500" />
+              <select
+                aria-label="Selling branch"
+                className="bg-transparent text-sm font-medium text-zinc-900 outline-none dark:text-zinc-100"
+                value={selectedBranchId}
+                onChange={(e) => handleBranchChange(e.target.value)}
+              >
+                {branches.length === 0 && <option value="">No branches</option>}
+                {branches.map((branch) => (
+                  <option key={branch.id} value={branch.id} className="dark:bg-zinc-900">
+                    {branch.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            <div className="rounded-xl border border-zinc-200 bg-white px-3 py-2 text-center shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
+              <p className="text-xs text-zinc-500">Items</p>
+              <p className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">{totalItems}</p>
+            </div>
+            <div className="rounded-xl border border-zinc-200 bg-white px-3 py-2 text-center shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
+              <p className="text-xs text-zinc-500">Total</p>
+              <p className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">${totalAmount.toFixed(2)}</p>
+            </div>
           </div>
         </div>
       </div>
 
-      <div className="grid h-[calc(100vh-12rem)] grid-cols-3 gap-8">
+      <div className="grid grid-cols-1 gap-6 lg:h-[calc(100vh-12rem)] lg:grid-cols-3 lg:gap-8">
         {/* Search & Results Section */}
-        <div className="col-span-2 flex flex-col space-y-4">
-          <div className="rounded-xl border border-zinc-300 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900">
-            <form onSubmit={handleSearch} className="relative flex gap-3">
+        <div className="flex flex-col space-y-4 lg:col-span-2 lg:min-h-0">
+          <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs dark:border-zinc-800 dark:bg-zinc-900 sm:p-6">
+            <form onSubmit={handleSearch} className="relative flex flex-col gap-3 sm:flex-row">
               <div className="relative flex-1">
-                <Search className="absolute left-3 top-2.5 h-5 w-5 text-zinc-500" />
+                <Search className="absolute left-3 top-3.5 h-5 w-5 text-zinc-500" />
                 <Input
                   autoFocus
                   type="text"
@@ -162,11 +234,11 @@ export default function PosPage() {
                   onChange={(e) => setSearchQuery(e.target.value)}
                 />
               </div>
-              <Button type="submit" size="lg" isLoading={isSearching}>Find Product</Button>
+              <Button type="submit" size="lg" isLoading={isSearching} className="w-full sm:w-auto">Find Product</Button>
             </form>
           </div>
 
-          <div className="flex-1 overflow-y-auto rounded-xl border border-zinc-300 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="flex-1 overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs dark:border-zinc-800 dark:bg-zinc-900 sm:p-6">
             <h2 className="mb-4 text-lg font-semibold text-zinc-900 dark:text-white">Search Results</h2>
             {searchResults.length === 0 ? (
               <div className="py-12 text-center text-zinc-500">
@@ -174,7 +246,7 @@ export default function PosPage() {
                 <p>Search for a product to begin</p>
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 {searchResults.map((item) => (
                   <div key={item.id} className="flex flex-col justify-between rounded-lg border border-zinc-300 bg-zinc-50 p-4 dark:border-zinc-800 dark:bg-zinc-950">
                     <div>
@@ -290,6 +362,7 @@ export default function PosPage() {
         {receipt && (
           <div className="space-y-4">
             <div className="text-xs text-zinc-500">
+              {receipt.branchName && <p>Branch: {receipt.branchName}</p>}
               <p>Date: {receipt.createdAt}</p>
               <p>Payment: {receipt.paymentMethod}</p>
             </div>

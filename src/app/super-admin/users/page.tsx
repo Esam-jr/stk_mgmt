@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { DataTable } from "@/components/ui/DataTable";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { TableSkeleton } from "@/components/ui/Skeleton";
 import { Input } from "@/components/ui/Input";
 import { Edit2, Trash2, Users, ShieldCheck, UserPlus } from "lucide-react";
 import toast from "react-hot-toast";
@@ -24,7 +26,8 @@ export default function UsersPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
-  const [isDeletingId, setIsDeletingId] = useState<string | null>(null);
+  const [userToDelete, setUserToDelete] = useState<User | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
   
   // Form state
   const [formData, setFormData] = useState({
@@ -82,18 +85,22 @@ export default function UsersPage() {
     setIsModalOpen(true);
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm("Are you sure you want to delete this user?")) return;
-    setIsDeletingId(id);
+  const confirmDelete = async () => {
+    if (!userToDelete) return;
+    setIsDeleting(true);
     try {
-      const res = await fetch(`/api/users/${id}`, { method: "DELETE" });
-      if (!res.ok) throw new Error(await res.text());
+      const res = await fetch(`/api/users/${userToDelete.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => null);
+        throw new Error(payload?.error || "Failed to delete user");
+      }
       toast.success("User deleted successfully");
+      setUserToDelete(null);
       fetchData();
-    } catch {
-      toast.error("Failed to delete user");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to delete user");
     } finally {
-      setIsDeletingId(null);
+      setIsDeleting(false);
     }
   };
 
@@ -143,7 +150,7 @@ export default function UsersPage() {
           <Button variant="ghost" size="sm" onClick={() => handleEdit(u)}>
             <Edit2 className="w-4 h-4 text-zinc-400" />
           </Button>
-          <Button variant="ghost" size="sm" onClick={() => handleDelete(u.id)} isLoading={isDeletingId === u.id}>
+          <Button variant="ghost" size="sm" onClick={() => setUserToDelete(u)}>
             <Trash2 className="w-4 h-4 text-red-400" />
           </Button>
         </div>
@@ -190,10 +197,19 @@ export default function UsersPage() {
       </div>
 
       {isLoading ? (
-        <div className="text-zinc-600 dark:text-zinc-400">Loading...</div>
+        <TableSkeleton />
       ) : (
-        <DataTable columns={columns} data={users} className="rounded-xl shadow-sm" />
+        <DataTable columns={columns} data={users} className="rounded-2xl shadow-xs" />
       )}
+
+      <ConfirmModal
+        isOpen={!!userToDelete}
+        onClose={() => setUserToDelete(null)}
+        onConfirm={confirmDelete}
+        title="Delete User"
+        description={`Are you sure you want to delete ${userToDelete?.firstName ?? ""} ${userToDelete?.lastName ?? ""}?`}
+        isLoading={isDeleting}
+      />
 
       <Modal isOpen={isModalOpen} onClose={closeModal} title={editingUserId ? "Edit User" : "Create New User"}>
         <form onSubmit={handleSubmit} className="space-y-4">

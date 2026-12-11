@@ -19,22 +19,22 @@ export function DataTable<T extends { id?: string | number }>({
   className,
 }: DataTableProps<T>) {
   return (
-    <div className={cn("overflow-hidden rounded-lg border border-zinc-300 bg-white shadow dark:border-zinc-800 dark:bg-zinc-900/50", className)}>
+    <div className={cn("overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-xs dark:border-zinc-800 dark:bg-zinc-900/70", className)}>
       <div className="overflow-x-auto">
         <table className="w-full text-left text-sm text-zinc-700 dark:text-zinc-300">
-          <thead className="bg-zinc-200 text-xs uppercase text-zinc-600 dark:bg-zinc-800/80 dark:text-zinc-400">
+          <thead className="border-b border-zinc-200/80 bg-zinc-50/80 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
             <tr>
               {columns.map((col, i) => (
-                <th key={i} className="px-6 py-4 font-medium tracking-wider">
+                <th key={i} className="whitespace-nowrap px-4 py-3.5 sm:px-6">
                   {col.header}
                 </th>
               ))}
             </tr>
           </thead>
-          <tbody>
+          <tbody className="divide-y divide-zinc-200/70 dark:divide-zinc-800/70">
             {data.length === 0 ? (
               <tr>
-                <td colSpan={columns.length} className="px-6 py-8 text-center text-zinc-500">
+                <td colSpan={columns.length} className="px-6 py-10 text-center text-zinc-500">
                   No data available.
                 </td>
               </tr>
@@ -42,10 +42,10 @@ export function DataTable<T extends { id?: string | number }>({
               data.map((row, i) => (
                 <tr
                   key={row.id ?? i}
-                  className="border-b border-zinc-300/70 transition-colors hover:bg-zinc-100 last:border-0 dark:border-zinc-800/60 dark:hover:bg-zinc-800/30"
+                  className="transition-colors hover:bg-zinc-50/90 dark:hover:bg-zinc-800/40"
                 >
                   {columns.map((col, j) => (
-                    <td key={j} className="whitespace-nowrap px-6 py-4">
+                    <td key={j} className="whitespace-nowrap px-4 py-3.5 sm:px-6">
                       {col.cell
                         ? col.cell(row)
                         : col.accessorKey

@@ -22,66 +22,72 @@ export async function POST(request: NextRequest) {
   const { saleId, quantity } = parsed.data;
 
   try {
-    const saleReturn = await prisma.$transaction(async (tx) => {
-      const sale = await tx.sale.findUnique({
-        where: { id: saleId },
-        include: {
-          productVariant: {
-            include: {
-              product: {
-                include: { brand: true },
+    const { saleReturn, activityData } = await prisma.$transaction(
+      async (tx) => {
+        const sale = await tx.sale.findUnique({
+          where: { id: saleId },
+          include: {
+            productVariant: {
+              include: {
+                product: {
+                  include: { brand: true },
+                },
               },
             },
+            saleReturns: true,
           },
-          saleReturns: true,
-        },
-      });
+        });
 
-      if (!sale) throw new Error("Sale not found");
-      if (role === "SALES" && sale.branchId !== userBranchId) {
-        throw new Error("Returns are only allowed for your branch");
-      }
+        if (!sale) throw new Error("Sale not found");
+        if (role === "SALES" && sale.branchId !== userBranchId) {
+          throw new Error("Returns are only allowed for your branch");
+        }
 
-      const returnedQty = sale.saleReturns.reduce((acc, item) => acc + item.quantity, 0);
-      const remainingQty = sale.quantity - returnedQty;
-      if (remainingQty <= 0) {
-        throw new Error("This sale has already been fully returned");
-      }
-      if (quantity > remainingQty) {
-        throw new Error(`Cannot return more than ${remainingQty} remaining unit(s)`);
-      }
+        const returnedQty = sale.saleReturns.reduce((acc, item) => acc + item.quantity, 0);
+        const remainingQty = sale.quantity - returnedQty;
+        if (remainingQty <= 0) {
+          throw new Error("This sale has already been fully returned");
+        }
+        if (quantity > remainingQty) {
+          throw new Error(`Cannot return more than ${remainingQty} remaining unit(s)`);
+        }
 
-      await tx.productVariant.update({
-        where: { id: sale.productVariantId },
-        data: { quantity: { increment: quantity } },
-      });
+        await tx.productVariant.update({
+          where: { id: sale.productVariantId },
+          data: { quantity: { increment: quantity } },
+        });
 
-      const createdReturn = await tx.saleReturn.create({
-        data: {
-          saleId,
-          productVariantId: sale.productVariantId,
-          quantity,
-          refundedById: session.user.id,
-          branchId: sale.branchId,
-        },
-      });
+        const createdReturn = await tx.saleReturn.create({
+          data: {
+            saleId,
+            productVariantId: sale.productVariantId,
+            quantity,
+            refundedById: session.user.id,
+            branchId: sale.branchId,
+          },
+        });
 
-      await logActivity(tx, {
-        action: "SALE_RETURN",
-        entityType: "SaleReturn",
-        entityId: createdReturn.id,
-        actorId: session.user.id,
-        description: `Returned ${quantity} unit(s) of ${sale.productVariant.product.brand.name} ${sale.productVariant.product.name} (${sale.productVariant.size})`,
-        metadata: {
-          saleId,
-          productVariantId: sale.productVariantId,
-          quantity,
-          branchId: sale.branchId,
-        },
-      });
+        return {
+          saleReturn: createdReturn,
+          activityData: {
+            action: "SALE_RETURN",
+            entityType: "SaleReturn",
+            entityId: createdReturn.id,
+            actorId: session.user.id,
+            description: `Returned ${quantity} unit(s) of ${sale.productVariant.product.brand.name} ${sale.productVariant.product.name} (${sale.productVariant.size})`,
+            metadata: {
+              saleId,
+              productVariantId: sale.productVariantId,
+              quantity,
+              branchId: sale.branchId,
+            },
+          },
+        };
+      },
+      { maxWait: 10000, timeout: 15000 }
+    );
 
-      return createdReturn;
-    });
+    await logActivity(prisma, activityData);
 
     return Response.json(saleReturn, { status: 201 });
   } catch (error) {

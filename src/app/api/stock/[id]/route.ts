@@ -76,18 +76,6 @@ export async function PUT(
         },
       });
 
-      await logActivity(tx, {
-        action: "STOCK_UPDATE",
-        entityType: "ProductVariant",
-        entityId: updatedVariant.id,
-        actorId: session.user.id,
-        description: `Updated stock variant ${updatedVariant.product.brand.name} ${updatedVariant.product.name} (${updatedVariant.size}${updatedVariant.color ? `/${updatedVariant.color}` : ""})`,
-        metadata: {
-          quantity: updatedVariant.quantity,
-          branchId: updatedVariant.product.branchId,
-        },
-      });
-
       return {
         id: updatedVariant.id,
         productId: updatedVariant.productId,
@@ -107,6 +95,18 @@ export async function PUT(
         createdAt: updatedVariant.createdAt,
         updatedAt: updatedVariant.updatedAt,
       };
+    }, { maxWait: 10000, timeout: 15000 });
+
+    await logActivity(prisma, {
+      action: "STOCK_UPDATE",
+      entityType: "ProductVariant",
+      entityId: stock.id,
+      actorId: session.user.id,
+      description: `Updated stock variant ${stock.brand} ${stock.name} (${stock.size}${stock.color ? `/${stock.color}` : ""})`,
+      metadata: {
+        quantity: stock.quantity,
+        branchId: stock.branchId,
+      },
     });
 
     return Response.json(stock);

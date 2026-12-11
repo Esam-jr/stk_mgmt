@@ -34,7 +34,7 @@ export async function proxy(request: NextRequest) {
   if (pathname.startsWith("/main-admin") && !isMainAdmin) {
     return NextResponse.redirect(new URL("/login", request.url));
   }
-  if (pathname.startsWith("/sales") && !isSales) {
+  if (pathname.startsWith("/sales") && !isSales && !isSuperAdmin) {
     return NextResponse.redirect(new URL("/login", request.url));
   }
 

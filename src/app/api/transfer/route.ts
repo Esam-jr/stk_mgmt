@@ -152,24 +152,27 @@ export async function POST(request: NextRequest) {
         },
       });
 
-      await logActivity(tx, {
-        action: "TRANSFER_CREATE",
-        entityType: "StockTransfer",
-        entityId: createdTransfer.id,
-        actorId: session.user.id,
-        description: `Transferred ${quantity} unit(s) of ${sourceVariant.product.brand.name} ${sourceVariant.product.name} from ${sourceVariant.product.branch.name} to ${destinationBranch.name}`,
-        metadata: {
-          productVariantId,
-          quantity,
-          fromBranchId: sourceVariant.product.branchId,
-          toBranchId,
+      return {
+        transfer: createdTransfer,
+        activity: {
+          action: "TRANSFER_CREATE",
+          entityType: "StockTransfer",
+          entityId: createdTransfer.id,
+          actorId: session.user.id,
+          description: `Transferred ${quantity} unit(s) of ${sourceVariant.product.brand.name} ${sourceVariant.product.name} from ${sourceVariant.product.branch.name} to ${destinationBranch.name}`,
+          metadata: {
+            productVariantId,
+            quantity,
+            fromBranchId: sourceVariant.product.branchId,
+            toBranchId,
+          },
         },
-      });
+      };
+    }, { maxWait: 10000, timeout: 15000 });
 
-      return createdTransfer;
-      });
+    await logActivity(prisma, transfer.activity);
 
-      return Response.json(transfer, { status: 201 });
+    return Response.json(transfer.transfer, { status: 201 });
     } catch (error) {
       return Response.json({ error: error instanceof Error ? error.message : "Transfer failed" }, { status: 400 });
     }
