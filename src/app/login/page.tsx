@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { signIn } from "@/lib/auth-client";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -10,7 +9,6 @@ import toast from "react-hot-toast";
 import { Boxes, Eye, EyeOff } from "lucide-react";
 
 export default function LoginPage() {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -35,7 +33,7 @@ export default function LoginPage() {
       // better-auth doesn't automatically resolve the role context for client redirects here easily unless we fetchsession.
       // Easiest is to force a hard reload so middleware can do the exact redirects based on role!
       window.location.href = "/";
-    } catch (err) {
+    } catch {
       toast.error("An error occurred during sign in");
       setIsLoading(false);
     }

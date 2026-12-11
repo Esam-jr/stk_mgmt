@@ -93,19 +93,26 @@ export async function POST(request: NextRequest) {
         if (!variant) throw new Error("Variant not found");
         if (!variant.isActive) throw new Error("Variant has been removed from stock");
         if (variant.product.branchId !== userBranchId) throw new Error("Item is not in your branch");
-        if (variant.quantity < item.quantity) {
+
+        const updated = await tx.productVariant.updateMany({
+          where: {
+            id: item.productVariantId,
+            isActive: true,
+            quantity: { gte: item.quantity },
+          },
+          data: { quantity: { decrement: item.quantity } },
+        });
+
+        if (updated.count === 0) {
           throw new Error(`Insufficient stock for ${variant.product.brand.name} ${variant.product.name} (${variant.size})`);
         }
-
-        await tx.productVariant.update({
-          where: { id: item.productVariantId },
-          data: { quantity: variant.quantity - item.quantity },
-        });
 
         const createdSale = await tx.sale.create({
           data: {
             productVariantId: item.productVariantId,
             quantity: item.quantity,
+            unitPrice: variant.product.sellingPrice,
+            costPrice: variant.product.priceIn,
             paymentMethod,
             soldById: session.user.id,
             branchId: userBranchId,

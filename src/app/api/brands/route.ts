@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { logActivity } from "@/lib/activity";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
 
 export async function GET(request: NextRequest) {
@@ -16,7 +17,7 @@ export async function GET(request: NextRequest) {
 }
 
 const brandSchema = z.object({
-  name: z.string().min(1),
+  name: z.string().trim().min(1),
 });
 
 export async function POST(request: NextRequest) {
@@ -29,19 +30,26 @@ export async function POST(request: NextRequest) {
   const parsed = brandSchema.safeParse(body);
   if (!parsed.success) return Response.json({ error: parsed.error.flatten() }, { status: 400 });
 
-  const created = await prisma.brand.create({
-    data: { name: parsed.data.name },
-  });
+  try {
+    const created = await prisma.brand.create({
+      data: { name: parsed.data.name },
+    });
 
-  await logActivity(prisma, {
-    action: "BRAND_CREATE",
-    entityType: "Brand",
-    entityId: created.id,
-    actorId: session.user.id,
-    description: `Created brand ${created.name}`,
-  });
+    await logActivity(prisma, {
+      action: "BRAND_CREATE",
+      entityType: "Brand",
+      entityId: created.id,
+      actorId: session.user.id,
+      description: `Created brand ${created.name}`,
+    });
 
-  return Response.json(created, { status: 201 });
+    return Response.json(created, { status: 201 });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      return Response.json({ error: "Brand already exists" }, { status: 409 });
+    }
+    return Response.json({ error: "Failed to create brand" }, { status: 500 });
+  }
 }
 
 export async function DELETE(request: NextRequest) {

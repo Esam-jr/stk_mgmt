@@ -5,6 +5,11 @@ import { Prisma } from "@prisma/client";
 
 type SaleWithDetails = Prisma.SaleGetPayload<{
   include: {
+    saleReturns: {
+      select: {
+        quantity: true;
+      };
+    };
     productVariant: {
       include: {
         product: {
@@ -25,6 +30,18 @@ type SaleWithDetails = Prisma.SaleGetPayload<{
     };
   };
 }>;
+
+function getSaleMetrics(sale: SaleWithDetails) {
+  const returnedQty = sale.saleReturns.reduce((acc, r) => acc + r.quantity, 0);
+  const netQuantity = Math.max(0, sale.quantity - returnedQty);
+  const unitPrice =
+    Number(sale.unitPrice) > 0 ? Number(sale.unitPrice) : Number(sale.productVariant.product.sellingPrice);
+  const costPrice =
+    Number(sale.costPrice) > 0 ? Number(sale.costPrice) : Number(sale.productVariant.product.priceIn);
+  const revenue = unitPrice * netQuantity;
+  const profit = (unitPrice - costPrice) * netQuantity;
+  return { returnedQty, netQuantity, revenue, profit };
+}
 
 type DailySales = {
   date: string;
@@ -50,16 +67,15 @@ function getDateRange(searchParams: URLSearchParams) {
 
 function aggregateDailySales(sales: SaleWithDetails[]) {
   const aggregated = sales.reduce<Record<string, DailySales>>((acc, sale) => {
+    const { netQuantity, revenue, profit } = getSaleMetrics(sale);
     const date = toDateOnly(sale.createdAt);
     if (!acc[date]) {
       acc[date] = { date, revenue: 0, profit: 0, count: 0, transactions: 0 };
     }
-    const currentRevenue = Number(sale.productVariant.product.sellingPrice) * sale.quantity;
-    const currentCost = Number(sale.productVariant.product.priceIn) * sale.quantity;
-    acc[date].revenue += currentRevenue;
-    acc[date].profit += currentRevenue - currentCost;
-    acc[date].count += sale.quantity;
-    acc[date].transactions += 1;
+    acc[date].revenue += revenue;
+    acc[date].profit += profit;
+    acc[date].count += netQuantity;
+    if (netQuantity > 0) acc[date].transactions += 1;
     return acc;
   }, {});
 
@@ -91,6 +107,7 @@ export async function GET(request: NextRequest) {
       ...(filterBranchId ? { branchId: filterBranchId } : {}),
     },
     include: {
+      saleReturns: { select: { quantity: true } },
       productVariant: {
         include: {
           product: {
@@ -113,12 +130,11 @@ export async function GET(request: NextRequest) {
 
   const totals = sales.reduce(
     (acc, sale) => {
-      const currentRevenue = Number(sale.productVariant.product.sellingPrice) * sale.quantity;
-      const currentCost = Number(sale.productVariant.product.priceIn) * sale.quantity;
-      acc.revenue += currentRevenue;
-      acc.profit += currentRevenue - currentCost;
-      acc.units += sale.quantity;
-      acc.transactions += 1;
+      const { netQuantity, revenue, profit } = getSaleMetrics(sale);
+      acc.revenue += revenue;
+      acc.profit += profit;
+      acc.units += netQuantity;
+      if (netQuantity > 0) acc.transactions += 1;
       return acc;
     },
     { revenue: 0, profit: 0, units: 0, transactions: 0 }
@@ -130,9 +146,8 @@ export async function GET(request: NextRequest) {
   const byProduct = new Map<string, { product: string; brand: string; category: string; revenue: number; profit: number; units: number }>();
 
   for (const sale of sales) {
-    const currentRevenue = Number(sale.productVariant.product.sellingPrice) * sale.quantity;
-    const currentCost = Number(sale.productVariant.product.priceIn) * sale.quantity;
-    const currentProfit = currentRevenue - currentCost;
+    const { netQuantity, revenue: currentRevenue, profit: currentProfit } = getSaleMetrics(sale);
+    if (netQuantity <= 0) continue;
     const product = sale.productVariant.product;
 
     const branchRow = byBranch.get(sale.branchId) ?? {
@@ -145,7 +160,7 @@ export async function GET(request: NextRequest) {
     };
     branchRow.revenue += currentRevenue;
     branchRow.profit += currentProfit;
-    branchRow.units += sale.quantity;
+    branchRow.units += netQuantity;
     branchRow.transactions += 1;
     byBranch.set(sale.branchId, branchRow);
 
@@ -157,7 +172,7 @@ export async function GET(request: NextRequest) {
     };
     categoryRow.revenue += currentRevenue;
     categoryRow.profit += currentProfit;
-    categoryRow.units += sale.quantity;
+    categoryRow.units += netQuantity;
     byCategory.set(product.categoryId, categoryRow);
 
     const paymentRow = byPaymentMethod.get(sale.paymentMethod) ?? {
@@ -180,7 +195,7 @@ export async function GET(request: NextRequest) {
     };
     productRow.revenue += currentRevenue;
     productRow.profit += currentProfit;
-    productRow.units += sale.quantity;
+    productRow.units += netQuantity;
     byProduct.set(productKey, productRow);
   }
 
@@ -195,21 +210,22 @@ export async function GET(request: NextRequest) {
     byCategory: Array.from(byCategory.values()).sort((a, b) => b.revenue - a.revenue),
     byPaymentMethod: Array.from(byPaymentMethod.values()).sort((a, b) => b.revenue - a.revenue),
     topProducts: Array.from(byProduct.values()).sort((a, b) => b.revenue - a.revenue).slice(0, 10),
-    recentSales: sales.slice(-10).reverse().map((sale) => ({
-      id: sale.id,
-      date: sale.createdAt,
-      branch: sale.branch.name,
-      product: sale.productVariant.product.name,
-      brand: sale.productVariant.product.brand.name,
-      size: sale.productVariant.size,
-      color: sale.productVariant.color,
-      quantity: sale.quantity,
-      paymentMethod: sale.paymentMethod,
-      soldBy: `${sale.soldBy.firstName} ${sale.soldBy.lastName}`,
-      revenue: Number(sale.productVariant.product.sellingPrice) * sale.quantity,
-      profit:
-        (Number(sale.productVariant.product.sellingPrice) - Number(sale.productVariant.product.priceIn)) *
-        sale.quantity,
-    })),
+    recentSales: sales.slice(-10).reverse().map((sale) => {
+      const { netQuantity, revenue, profit } = getSaleMetrics(sale);
+      return {
+        id: sale.id,
+        date: sale.createdAt,
+        branch: sale.branch.name,
+        product: sale.productVariant.product.name,
+        brand: sale.productVariant.product.brand.name,
+        size: sale.productVariant.size,
+        color: sale.productVariant.color,
+        quantity: netQuantity,
+        paymentMethod: sale.paymentMethod,
+        soldBy: `${sale.soldBy.firstName} ${sale.soldBy.lastName}`,
+        revenue,
+        profit,
+      };
+    }),
   });
 }

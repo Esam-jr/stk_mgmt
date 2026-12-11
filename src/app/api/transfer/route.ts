@@ -2,17 +2,9 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { logActivity } from "@/lib/activity";
+import { generateUniqueBarcode } from "@/lib/barcode";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
-
-async function generateThreeDigitBarcode(tx: Prisma.TransactionClient): Promise<string> {
-  for (let attempts = 0; attempts < 50; attempts += 1) {
-    const candidate = String(100 + Math.floor(Math.random() * 900));
-    const exists = await tx.productVariant.findUnique({ where: { barcode: candidate } });
-    if (!exists) return candidate;
-  }
-  throw new Error("Unable to generate unique 3-digit stock code");
-}
 
 const transferSchema = z.object({
   productVariantId: z.string().min(1),
@@ -75,11 +67,16 @@ export async function POST(request: NextRequest) {
       const destinationBranch = await tx.branch.findUnique({ where: { id: toBranchId } });
       if (!destinationBranch) throw new Error("Destination branch not found");
 
-      // Decrement source
-      await tx.productVariant.update({
-        where: { id: productVariantId },
-        data: { quantity: sourceVariant.quantity - quantity },
+      // Atomic decrement on source
+      const decremented = await tx.productVariant.updateMany({
+        where: {
+          id: productVariantId,
+          isActive: true,
+          quantity: { gte: quantity },
+        },
+        data: { quantity: { decrement: quantity } },
       });
+      if (decremented.count === 0) throw new Error("Insufficient stock for transfer");
 
       // Find or create product in target branch
       let targetProduct = await tx.product.findFirst({
@@ -127,7 +124,7 @@ export async function POST(request: NextRequest) {
             size: sourceVariant.size,
             color: sourceVariant.color,
             quantity,
-            barcode: await generateThreeDigitBarcode(tx),
+            barcode: await generateUniqueBarcode(tx),
           },
         });
       }

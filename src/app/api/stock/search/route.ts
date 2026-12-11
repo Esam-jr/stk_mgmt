@@ -11,6 +11,9 @@ export async function GET(request: NextRequest) {
   const { searchParams } = request.nextUrl;
   const query = searchParams.get("q") ?? "";
   const branchId = searchParams.get("branchId");
+  if (role === "SALES" && !userBranchId) {
+    return Response.json({ error: "Sales user not assigned to a branch" }, { status: 400 });
+  }
   const effectiveBranchId = role === "SALES" ? userBranchId : branchId;
 
   const variants = await prisma.productVariant.findMany({
@@ -49,7 +52,7 @@ export async function GET(request: NextRequest) {
       barcode: variant.barcode,
       quantity: variant.quantity,
       sellingPrice: Number(variant.product.sellingPrice),
-      priceIn: Number(variant.product.priceIn),
+      ...(role !== "SALES" ? { priceIn: Number(variant.product.priceIn) } : {}),
       branch: variant.product.branch,
     }))
   );

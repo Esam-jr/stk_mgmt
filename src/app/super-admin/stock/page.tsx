@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { Input } from "@/components/ui/Input";
@@ -26,32 +26,51 @@ export default function StockPage() {
   const [newBrandName, setNewBrandName] = useState("");
   const [isSubmittingCatalog, setIsSubmittingCatalog] = useState(false);
 
-  useEffect(() => {
-    fetchBranches();
-    fetchCatalog();
-  }, []);
-
-  const fetchBranches = async () => {
+  const fetchBranches = useCallback(async () => {
     try {
       const res = await fetch("/api/branches");
       if (!res.ok) throw new Error("Failed");
       setBranches(await res.json());
-    } catch (error) {
+    } catch {
       toast.error("Failed to load branches");
     } finally {
       setIsLoading(false);
     }
-  };
+  }, []);
 
-  const fetchCatalog = async () => {
+  const fetchCatalog = useCallback(async () => {
     try {
       const [cRes, bRes] = await Promise.all([fetch("/api/categories"), fetch("/api/brands")]);
       if (cRes.ok) setCategories(await cRes.json());
       if (bRes.ok) setBrands(await bRes.json());
-    } catch (error) {
+    } catch {
       toast.error("Failed to load catalog");
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const init = async () => {
+      try {
+        const [bRes, catRes, brandRes] = await Promise.all([
+          fetch("/api/branches"),
+          fetch("/api/categories"),
+          fetch("/api/brands"),
+        ]);
+        if (active && bRes.ok) setBranches(await bRes.json());
+        if (active && catRes.ok) setCategories(await catRes.json());
+        if (active && brandRes.ok) setBrands(await brandRes.json());
+      } catch {
+        if (active) toast.error("Failed to load stock overview");
+      } finally {
+        if (active) setIsLoading(false);
+      }
+    };
+    void init();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const addCategory = async () => {
     if (!newCategoryName.trim()) return;
@@ -135,7 +154,7 @@ export default function StockPage() {
       setIsAddBranchModalOpen(false);
       setBranchFormData({ name: "", location: "" });
       fetchBranches();
-    } catch (error) {
+    } catch {
       toast.error("Failed to create branch");
     } finally {
       setIsSubmittingBranch(false);

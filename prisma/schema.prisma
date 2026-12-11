@@ -114,18 +114,20 @@ model ProductVariant {
 }
 
 model Sale {
-  id              String        @id @default(cuid())
+  id               String         @id @default(cuid())
   productVariantId String
   productVariant   ProductVariant @relation(fields: [productVariantId], references: [id])
-  quantity        Int
-  paymentMethod   PaymentMethod
-  soldById        String
-  soldBy          User          @relation(fields: [soldById], references: [id])
-  branchId        String
-  branch          Branch        @relation(fields: [branchId], references: [id])
-  createdAt       DateTime      @default(now())
+  quantity         Int
+  unitPrice        Decimal        @default(0) @db.Decimal(12, 2)
+  costPrice        Decimal        @default(0) @db.Decimal(12, 2)
+  paymentMethod    PaymentMethod
+  soldById         String
+  soldBy           User           @relation(fields: [soldById], references: [id])
+  branchId         String
+  branch           Branch         @relation(fields: [branchId], references: [id])
+  createdAt        DateTime       @default(now())
 
-  saleReturns     SaleReturn[]
+  saleReturns      SaleReturn[]
 }
 
 model SaleReturn {

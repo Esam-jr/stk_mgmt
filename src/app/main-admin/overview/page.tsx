@@ -26,8 +26,10 @@ type StockSummary = {
 type SaleRecord = {
   id: string;
   quantity: number;
+  unitPrice?: number | string;
   paymentMethod: "CASH" | "TRANSFER";
   createdAt: string;
+  saleReturns?: { quantity: number }[];
   productVariant: {
     size: string;
     color?: string | null;
@@ -76,7 +78,14 @@ export default function MainAdminOverviewPage() {
   }, []);
 
   const salesRevenue = useMemo(
-    () => sales.reduce((acc, sale) => acc + sale.quantity * Number(sale.productVariant.product.sellingPrice), 0),
+    () =>
+      sales.reduce((acc, sale) => {
+        const returned = sale.saleReturns?.reduce((sum, r) => sum + r.quantity, 0) ?? 0;
+        const netQty = Math.max(0, sale.quantity - returned);
+        const unitPrice =
+          Number(sale.unitPrice) > 0 ? Number(sale.unitPrice) : Number(sale.productVariant.product.sellingPrice);
+        return acc + netQty * unitPrice;
+      }, 0),
     [sales]
   );
 

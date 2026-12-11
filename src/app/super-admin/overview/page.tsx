@@ -62,7 +62,7 @@ export default function SuperAdminOverviewPage() {
           const payload = await activityRes.json();
           setRecentActivity(payload.items ?? []);
         }
-      } catch (error) {
+      } catch {
         toast.error("Failed to load overview");
       } finally {
         setIsLoading(false);

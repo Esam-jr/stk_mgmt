@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { logActivity } from "@/lib/activity";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
 
 const updateStockSchema = z.object({
@@ -14,7 +15,7 @@ const updateStockSchema = z.object({
   sellingPrice: z.coerce.number().positive().optional(),
   categoryId: z.string().min(1).optional(),
   branchId: z.string().min(1).optional(),
-  barcode: z.string().optional().nullable(),
+  barcode: z.string().regex(/^\d{3,12}$/, "Code must be 3 to 12 digits").optional().nullable(),
 });
 
 function validatePricePair(priceIn: number, sellingPrice: number) {
@@ -39,75 +40,91 @@ export async function PUT(
   const parsed = updateStockSchema.safeParse(body);
   if (!parsed.success) return Response.json({ error: parsed.error.flatten() }, { status: 400 });
 
-  const stock = await prisma.$transaction(async (tx) => {
-    const existing = await tx.productVariant.findUnique({
-      where: { id },
-      include: { product: true },
-    });
-    if (!existing) throw new Error("Variant not found");
-    const nextPriceIn = parsed.data.priceIn ?? Number(existing.product.priceIn);
-    const nextSellingPrice = parsed.data.sellingPrice ?? Number(existing.product.sellingPrice);
-    validatePricePair(nextPriceIn, nextSellingPrice);
+  try {
+    const stock = await prisma.$transaction(async (tx) => {
+      const existing = await tx.productVariant.findUnique({
+        where: { id },
+        include: { product: true },
+      });
+      if (!existing) throw new Error("NOT_FOUND");
+      const nextPriceIn = parsed.data.priceIn ?? Number(existing.product.priceIn);
+      const nextSellingPrice = parsed.data.sellingPrice ?? Number(existing.product.sellingPrice);
+      validatePricePair(nextPriceIn, nextSellingPrice);
 
-    const updatedProduct = await tx.product.update({
-      where: { id: existing.productId },
-      data: {
-        ...(parsed.data.name ? { name: parsed.data.name } : {}),
-        ...(parsed.data.brandId ? { brandId: parsed.data.brandId } : {}),
-        ...(parsed.data.priceIn !== undefined ? { priceIn: parsed.data.priceIn } : {}),
-        ...(parsed.data.sellingPrice !== undefined ? { sellingPrice: parsed.data.sellingPrice } : {}),
-        ...(parsed.data.categoryId ? { categoryId: parsed.data.categoryId } : {}),
-        ...(parsed.data.branchId ? { branchId: parsed.data.branchId } : {}),
-      },
-    });
+      const updatedProduct = await tx.product.update({
+        where: { id: existing.productId },
+        data: {
+          ...(parsed.data.name ? { name: parsed.data.name } : {}),
+          ...(parsed.data.brandId ? { brandId: parsed.data.brandId } : {}),
+          ...(parsed.data.priceIn !== undefined ? { priceIn: parsed.data.priceIn } : {}),
+          ...(parsed.data.sellingPrice !== undefined ? { sellingPrice: parsed.data.sellingPrice } : {}),
+          ...(parsed.data.categoryId ? { categoryId: parsed.data.categoryId } : {}),
+          ...(parsed.data.branchId ? { branchId: parsed.data.branchId } : {}),
+        },
+      });
 
-    const updatedVariant = await tx.productVariant.update({
-      where: { id },
-      data: {
-        ...(parsed.data.size ? { size: parsed.data.size } : {}),
-        ...(parsed.data.color !== undefined ? { color: parsed.data.color || null } : {}),
-        ...(parsed.data.quantity !== undefined ? { quantity: parsed.data.quantity } : {}),
-        ...(parsed.data.barcode !== undefined ? { barcode: parsed.data.barcode || undefined } : {}),
-      },
-      include: {
-        product: { include: { category: true, brand: true, branch: true } },
-      },
-    });
+      const updatedVariant = await tx.productVariant.update({
+        where: { id },
+        data: {
+          ...(parsed.data.size ? { size: parsed.data.size } : {}),
+          ...(parsed.data.color !== undefined ? { color: parsed.data.color || null } : {}),
+          ...(parsed.data.quantity !== undefined ? { quantity: parsed.data.quantity } : {}),
+          ...(parsed.data.barcode !== undefined ? { barcode: parsed.data.barcode || undefined } : {}),
+        },
+        include: {
+          product: { include: { category: true, brand: true, branch: true } },
+        },
+      });
 
-    await logActivity(tx, {
-      action: "STOCK_UPDATE",
-      entityType: "ProductVariant",
-      entityId: updatedVariant.id,
-      actorId: session.user.id,
-      description: `Updated stock variant ${updatedVariant.product.brand.name} ${updatedVariant.product.name} (${updatedVariant.size}${updatedVariant.color ? `/${updatedVariant.color}` : ""})`,
-      metadata: {
+      await logActivity(tx, {
+        action: "STOCK_UPDATE",
+        entityType: "ProductVariant",
+        entityId: updatedVariant.id,
+        actorId: session.user.id,
+        description: `Updated stock variant ${updatedVariant.product.brand.name} ${updatedVariant.product.name} (${updatedVariant.size}${updatedVariant.color ? `/${updatedVariant.color}` : ""})`,
+        metadata: {
+          quantity: updatedVariant.quantity,
+          branchId: updatedVariant.product.branchId,
+        },
+      });
+
+      return {
+        id: updatedVariant.id,
+        productId: updatedVariant.productId,
+        name: updatedVariant.product.name,
+        brand: updatedVariant.product.brand.name,
+        brandId: updatedVariant.product.brandId,
+        category: updatedVariant.product.category.name,
+        categoryId: updatedVariant.product.categoryId,
+        size: updatedVariant.size,
+        color: updatedVariant.color,
         quantity: updatedVariant.quantity,
+        barcode: updatedVariant.barcode,
+        priceIn: Number(updatedProduct.priceIn),
+        sellingPrice: Number(updatedProduct.sellingPrice),
         branchId: updatedVariant.product.branchId,
-      },
+        branch: updatedVariant.product.branch,
+        createdAt: updatedVariant.createdAt,
+        updatedAt: updatedVariant.updatedAt,
+      };
     });
 
-    return {
-      id: updatedVariant.id,
-      productId: updatedVariant.productId,
-      name: updatedVariant.product.name,
-      brand: updatedVariant.product.brand.name,
-      brandId: updatedVariant.product.brandId,
-      category: updatedVariant.product.category.name,
-      categoryId: updatedVariant.product.categoryId,
-      size: updatedVariant.size,
-      color: updatedVariant.color,
-      quantity: updatedVariant.quantity,
-      barcode: updatedVariant.barcode,
-      priceIn: Number(updatedProduct.priceIn),
-      sellingPrice: Number(updatedProduct.sellingPrice),
-      branchId: updatedVariant.product.branchId,
-      branch: updatedVariant.product.branch,
-      createdAt: updatedVariant.createdAt,
-      updatedAt: updatedVariant.updatedAt,
-    };
-  });
-
-  return Response.json(stock);
+    return Response.json(stock);
+  } catch (error) {
+    if (error instanceof Error && error.message === "NOT_FOUND") {
+      return Response.json({ error: "Variant not found" }, { status: 404 });
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      return Response.json(
+        { error: "A stock variant with this size, color, or barcode already exists" },
+        { status: 409 }
+      );
+    }
+    return Response.json(
+      { error: error instanceof Error ? error.message : "Failed to update stock" },
+      { status: 400 }
+    );
+  }
 }
 
 export async function DELETE(

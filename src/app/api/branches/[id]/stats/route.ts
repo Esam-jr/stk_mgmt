@@ -27,7 +27,7 @@ export async function GET(
       select: { id: true, name: true, location: true },
     }),
     prisma.productVariant.findMany({
-      where: { product: { branchId } },
+      where: { isActive: true, product: { branchId } },
       select: {
         quantity: true,
         product: {
@@ -46,6 +46,7 @@ export async function GET(
         },
       },
       include: {
+        saleReturns: { select: { quantity: true } },
         productVariant: {
           select: {
             product: {
@@ -76,15 +77,23 @@ export async function GET(
   const potentialRevenue = variants.reduce((acc, item) => acc + item.quantity * Number(item.product.sellingPrice), 0);
   const lowStockCount = variants.filter((item) => item.quantity < 10).length;
 
-  const salesRevenue30d = salesLast30Days.reduce(
-    (acc, sale) => acc + sale.quantity * Number(sale.productVariant.product.sellingPrice),
-    0
-  );
-  const salesProfit30d = salesLast30Days.reduce(
-    (acc, sale) => acc + sale.quantity * (Number(sale.productVariant.product.sellingPrice) - Number(sale.productVariant.product.priceIn)),
-    0
-  );
-  const unitsSold30d = salesLast30Days.reduce((acc, sale) => acc + sale.quantity, 0);
+  const salesRevenue30d = salesLast30Days.reduce((acc, sale) => {
+    const returned = sale.saleReturns.reduce((sum, r) => sum + r.quantity, 0);
+    const netQty = Math.max(0, sale.quantity - returned);
+    const unitPrice = Number(sale.unitPrice) > 0 ? Number(sale.unitPrice) : Number(sale.productVariant.product.sellingPrice);
+    return acc + netQty * unitPrice;
+  }, 0);
+  const salesProfit30d = salesLast30Days.reduce((acc, sale) => {
+    const returned = sale.saleReturns.reduce((sum, r) => sum + r.quantity, 0);
+    const netQty = Math.max(0, sale.quantity - returned);
+    const unitPrice = Number(sale.unitPrice) > 0 ? Number(sale.unitPrice) : Number(sale.productVariant.product.sellingPrice);
+    const costPrice = Number(sale.costPrice) > 0 ? Number(sale.costPrice) : Number(sale.productVariant.product.priceIn);
+    return acc + netQty * (unitPrice - costPrice);
+  }, 0);
+  const unitsSold30d = salesLast30Days.reduce((acc, sale) => {
+    const returned = sale.saleReturns.reduce((sum, r) => sum + r.quantity, 0);
+    return acc + Math.max(0, sale.quantity - returned);
+  }, 0);
 
   return Response.json({
     branch,

@@ -1,36 +1,82 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { DataTable } from "@/components/ui/DataTable";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { Input } from "@/components/ui/Input";
-import { Building2, MapPin, PlusCircle } from "lucide-react";
+import { Building2, Edit2, MapPin, PlusCircle, Trash2 } from "lucide-react";
 import toast from "react-hot-toast";
 
-type Branch = { id: string; name: string; location: string };
+type Branch = { id: string; name: string; location: string | null };
 
 export default function BranchesPage() {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
-  
+  const [editingBranchId, setEditingBranchId] = useState<string | null>(null);
+  const [isDeletingId, setIsDeletingId] = useState<string | null>(null);
+
   // Form state
   const [formData, setFormData] = useState({ name: "", location: "" });
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  useEffect(() => {
-    fetchData();
-  }, []);
-
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
       const res = await fetch("/api/branches");
       if (res.ok) setBranches(await res.json());
-    } catch (e) {
+    } catch {
       toast.error("Failed to load branches");
     } finally {
       setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const init = async () => {
+      try {
+        const res = await fetch("/api/branches");
+        if (res.ok && active) setBranches(await res.json());
+      } catch {
+        if (active) toast.error("Failed to load branches");
+      } finally {
+        if (active) setIsLoading(false);
+      }
+    };
+    void init();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const closeModal = () => {
+    setIsModalOpen(false);
+    setEditingBranchId(null);
+    setFormData({ name: "", location: "" });
+  };
+
+  const handleEdit = (branch: Branch) => {
+    setEditingBranchId(branch.id);
+    setFormData({ name: branch.name, location: branch.location ?? "" });
+    setIsModalOpen(true);
+  };
+
+  const handleDelete = async (branch: Branch) => {
+    if (!confirm(`Delete branch "${branch.name}"?`)) return;
+    setIsDeletingId(branch.id);
+    try {
+      const res = await fetch(`/api/branches/${branch.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => null);
+        throw new Error(payload?.error || "Failed to delete branch");
+      }
+      toast.success("Branch deleted successfully");
+      void fetchData();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to delete branch");
+    } finally {
+      setIsDeletingId(null);
     }
   };
 
@@ -38,18 +84,24 @@ export default function BranchesPage() {
     e.preventDefault();
     setIsSubmitting(true);
     try {
-      const res = await fetch("/api/branches", {
-        method: "POST",
+      const isEditing = !!editingBranchId;
+      const url = isEditing ? `/api/branches/${editingBranchId}` : "/api/branches";
+      const method = isEditing ? "PUT" : "POST";
+
+      const res = await fetch(url, {
+        method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(formData),
       });
-      if (!res.ok) throw new Error(await res.text());
-      toast.success("Branch created successfully");
-      setIsModalOpen(false);
-      setFormData({ name: "", location: "" });
-      fetchData();
-    } catch (e) {
-      toast.error("Failed to create branch");
+      if (!res.ok) {
+        const payload = await res.json().catch(() => null);
+        throw new Error(payload?.error || "Request failed");
+      }
+      toast.success(isEditing ? "Branch updated successfully" : "Branch created successfully");
+      closeModal();
+      void fetchData();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to save branch");
     } finally {
       setIsSubmitting(false);
     }
@@ -58,6 +110,25 @@ export default function BranchesPage() {
   const columns = [
     { header: "Branch Name", accessorKey: "name" as keyof Branch },
     { header: "Location", cell: (b: Branch) => b.location || "Not specified" },
+    {
+      header: "Actions",
+      cell: (b: Branch) => (
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" size="sm" onClick={() => handleEdit(b)} title="Edit branch">
+            <Edit2 className="h-4 w-4 text-zinc-400" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => handleDelete(b)}
+            isLoading={isDeletingId === b.id}
+            title="Delete branch"
+          >
+            <Trash2 className="h-4 w-4 text-red-400" />
+          </Button>
+        </div>
+      ),
+    },
   ];
 
   return (
@@ -99,7 +170,11 @@ export default function BranchesPage() {
         <DataTable columns={columns} data={branches} className="rounded-xl shadow-sm" />
       )}
 
-      <Modal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} title="Create New Branch">
+      <Modal
+        isOpen={isModalOpen}
+        onClose={closeModal}
+        title={editingBranchId ? "Edit Branch" : "Create New Branch"}
+      >
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="mb-1 block text-sm text-zinc-600 dark:text-zinc-400">Branch Name</label>
@@ -114,8 +189,10 @@ export default function BranchesPage() {
           </div>
 
           <div className="mt-6 flex justify-end gap-3">
-            <Button variant="ghost" type="button" onClick={() => setIsModalOpen(false)}>Cancel</Button>
-            <Button type="submit" isLoading={isSubmitting}>Create Branch</Button>
+            <Button variant="ghost" type="button" onClick={closeModal}>Cancel</Button>
+            <Button type="submit" isLoading={isSubmitting}>
+              {editingBranchId ? "Save Changes" : "Create Branch"}
+            </Button>
           </div>
         </form>
       </Modal>

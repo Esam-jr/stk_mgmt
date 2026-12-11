@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { DataTable } from "@/components/ui/DataTable";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
@@ -10,13 +10,12 @@ import toast from "react-hot-toast";
 import { Branch } from "@prisma/client";
 
 type User = {
-  branch: any;
+  branch: Branch | null;
   id: string;
   firstName: string;
   lastName: string;
   email: string;
   role: string;
-
 };
 
 export default function UsersPage() {
@@ -33,11 +32,7 @@ export default function UsersPage() {
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  useEffect(() => {
-    fetchData();
-  }, []);
-
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
       const [uRes, bRes] = await Promise.all([
         fetch("/api/users"),
@@ -45,12 +40,34 @@ export default function UsersPage() {
       ]);
       if (uRes.ok) setUsers(await uRes.json());
       if (bRes.ok) setBranches(await bRes.json());
-    } catch (e) {
+    } catch {
       toast.error("Failed to load data");
     } finally {
       setIsLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const init = async () => {
+      try {
+        const [uRes, bRes] = await Promise.all([
+          fetch("/api/users"),
+          fetch("/api/branches"),
+        ]);
+        if (active && uRes.ok) setUsers(await uRes.json());
+        if (active && bRes.ok) setBranches(await bRes.json());
+      } catch {
+        if (active) toast.error("Failed to load data");
+      } finally {
+        if (active) setIsLoading(false);
+      }
+    };
+    void init();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleEdit = (user: User) => {
     setEditingUserId(user.id);
@@ -73,7 +90,7 @@ export default function UsersPage() {
       if (!res.ok) throw new Error(await res.text());
       toast.success("User deleted successfully");
       fetchData();
-    } catch (e) {
+    } catch {
       toast.error("Failed to delete user");
     } finally {
       setIsDeletingId(null);
@@ -101,7 +118,7 @@ export default function UsersPage() {
       toast.success(isEditing ? "User updated successfully" : "User created successfully");
       closeModal();
       fetchData();
-    } catch (e) {
+    } catch {
       toast.error(editingUserId ? "Failed to update user" : "Failed to create user");
     } finally {
       setIsSubmitting(false);

@@ -13,6 +13,7 @@ type Branch = { id: string; name: string };
 type SaleRecord = {
   id: string;
   quantity: number;
+  unitPrice?: number | string;
   paymentMethod: "CASH" | "TRANSFER";
   createdAt: string;
   productVariant: {
@@ -47,7 +48,7 @@ function brandName(sale: SaleRecord) {
 }
 
 function unitPrice(sale: SaleRecord) {
-  return Number(sale.productVariant.product.sellingPrice);
+  return Number(sale.unitPrice) > 0 ? Number(sale.unitPrice) : Number(sale.productVariant.product.sellingPrice);
 }
 
 function itemLabel(sale: SaleRecord) {
@@ -126,8 +127,14 @@ export function SalesHistoryManager({ showBranchFilter = false, description }: S
     });
   }, [salesHistory, fromDate, toDate, searchQuery]);
 
-  const totalSalesAmount = filteredHistory.reduce((acc, sale) => acc + unitPrice(sale) * sale.quantity, 0);
-  const totalUnits = filteredHistory.reduce((acc, sale) => acc + sale.quantity, 0);
+  const totalSalesAmount = filteredHistory.reduce(
+    (acc, sale) => acc + unitPrice(sale) * Math.max(0, sale.quantity - returnedQuantity(sale)),
+    0
+  );
+  const totalUnits = filteredHistory.reduce(
+    (acc, sale) => acc + Math.max(0, sale.quantity - returnedQuantity(sale)),
+    0
+  );
 
   const columns = [
     { header: "Date", cell: (sale: SaleRecord) => new Date(sale.createdAt).toLocaleString() },

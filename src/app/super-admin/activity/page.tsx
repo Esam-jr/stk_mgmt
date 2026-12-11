@@ -28,19 +28,29 @@ const ACTION_LABELS: Record<string, string> = {
   STOCK_UPDATE: "Stock updated",
   STOCK_DELETE: "Stock removed",
   SALE_CREATE: "Sale recorded",
+  SALE_RETURN: "Sale returned",
   TRANSFER_CREATE: "Stock transferred",
   CATEGORY_CREATE: "Category added",
   CATEGORY_DELETE: "Category removed",
   BRAND_CREATE: "Brand added",
   BRAND_DELETE: "Brand removed",
+  USER_CREATE: "User created",
+  USER_UPDATE: "User updated",
+  USER_DELETE: "User deleted",
+  BRANCH_CREATE: "Branch created",
+  BRANCH_UPDATE: "Branch updated",
+  BRANCH_DELETE: "Branch deleted",
 };
 
 const ENTITY_LABELS: Record<string, string> = {
   ProductVariant: "Stock item",
   Sale: "Sale",
+  SaleReturn: "Sale return",
   StockTransfer: "Transfer",
   Category: "Category",
   Brand: "Brand",
+  User: "User",
+  Branch: "Branch",
 };
 
 function formatMetadata(metadata?: Record<string, unknown> | null): string[] {
@@ -61,8 +71,7 @@ export default function ActivityPage() {
   const [toDate, setToDate] = useState("");
   const [selectedActivity, setSelectedActivity] = useState<ActivityItem | null>(null);
 
-  const fetchActivity = async (from?: string, to?: string) => {
-    setIsLoading(true);
+  const loadActivity = async (from?: string, to?: string) => {
     try {
       const params = new URLSearchParams({ limit: "200" });
       if (from) params.set("from", from);
@@ -71,7 +80,7 @@ export default function ActivityPage() {
       if (!res.ok) throw new Error("Failed");
       const payload = await res.json();
       setActivities(payload.items ?? []);
-    } catch (error) {
+    } catch {
       toast.error("Failed to load activity feed");
     } finally {
       setIsLoading(false);
@@ -79,17 +88,35 @@ export default function ActivityPage() {
   };
 
   useEffect(() => {
-    fetchActivity();
+    let active = true;
+    const init = async () => {
+      try {
+        const res = await fetch("/api/activity?limit=200");
+        if (!res.ok) throw new Error("Failed");
+        const payload = await res.json();
+        if (active) setActivities(payload.items ?? []);
+      } catch {
+        if (active) toast.error("Failed to load activity feed");
+      } finally {
+        if (active) setIsLoading(false);
+      }
+    };
+    void init();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const applyDateFilter = () => {
-    fetchActivity(fromDate || undefined, toDate || undefined);
+    setIsLoading(true);
+    void loadActivity(fromDate || undefined, toDate || undefined);
   };
 
   const clearDateFilter = () => {
     setFromDate("");
     setToDate("");
-    fetchActivity();
+    setIsLoading(true);
+    void loadActivity();
   };
 
   return (

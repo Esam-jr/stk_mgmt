@@ -1,37 +1,40 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { Moon, Sun } from "lucide-react";
 
 type Theme = "light" | "dark";
 
-const getCurrentTheme = (): Theme => {
-  if (typeof window === "undefined") return "dark";
-  const isDark = document.documentElement.classList.contains("dark");
-  return isDark ? "dark" : "light";
+const getSnapshot = (): Theme => {
+  if (typeof document === "undefined") return "dark";
+  return document.documentElement.classList.contains("dark") ? "dark" : "light";
+};
+
+const getServerSnapshot = (): Theme => "dark";
+
+const subscribe = (callback: () => void) => {
+  const onStorageChange = (event: StorageEvent) => {
+    if (event.key === "theme") callback();
+  };
+  const observer = new MutationObserver(callback);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["class"],
+  });
+  window.addEventListener("storage", onStorageChange);
+  return () => {
+    observer.disconnect();
+    window.removeEventListener("storage", onStorageChange);
+  };
 };
 
 export function ThemeToggle() {
-  const [theme, setTheme] = useState<Theme>("dark");
-
-  useEffect(() => {
-    setTheme(getCurrentTheme());
-
-    const onStorageChange = (event: StorageEvent) => {
-      if (event.key === "theme") {
-        setTheme(getCurrentTheme());
-      }
-    };
-
-    window.addEventListener("storage", onStorageChange);
-    return () => window.removeEventListener("storage", onStorageChange);
-  }, []);
+  const theme = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 
   const toggleTheme = () => {
     const nextTheme: Theme = theme === "dark" ? "light" : "dark";
     document.documentElement.classList.toggle("dark", nextTheme === "dark");
     localStorage.setItem("theme", nextTheme);
-    setTheme(nextTheme);
   };
 
   return (

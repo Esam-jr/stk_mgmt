@@ -2,17 +2,8 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { logActivity } from "@/lib/activity";
-import { Prisma } from "@prisma/client";
+import { generateUniqueBarcode } from "@/lib/barcode";
 import { z } from "zod";
-
-async function generateThreeDigitBarcode(tx: Prisma.TransactionClient): Promise<string> {
-  for (let attempts = 0; attempts < 50; attempts += 1) {
-    const candidate = String(100 + Math.floor(Math.random() * 900));
-    const exists = await tx.productVariant.findUnique({ where: { barcode: candidate } });
-    if (!exists) return candidate;
-  }
-  throw new Error("Unable to generate unique 3-digit stock code");
-}
 
 const importItemSchema = z
   .object({
@@ -25,7 +16,7 @@ const importItemSchema = z
     priceIn: z.coerce.number().positive(),
     sellingPrice: z.coerce.number().positive(),
     branchId: z.string().min(1),
-    barcode: z.string().regex(/^\d{3}$/, "Code must be exactly 3 digits").optional().nullable(),
+    barcode: z.string().regex(/^\d{3,12}$/, "Code must be 3 to 12 digits").optional().nullable(),
   })
   .refine((data) => data.sellingPrice > data.priceIn, {
     path: ["sellingPrice"],
@@ -48,48 +39,66 @@ export async function POST(request: NextRequest) {
   const parsed = importSchema.safeParse(body);
   if (!parsed.success) return Response.json({ error: parsed.error.flatten() }, { status: 400 });
 
-  const result = await prisma.$transaction(async (tx) => {
-    let created = 0;
-    let updated = 0;
+  try {
+    const result = await prisma.$transaction(async (tx) => {
+      let created = 0;
+      let updated = 0;
 
-    for (const item of parsed.data.items) {
-      const product =
-        (await tx.product.findFirst({
-          where: {
-            name: item.name,
-            brandId: item.brandId,
-            categoryId: item.categoryId,
-            branchId: item.branchId,
-          },
-        })) ??
-        (await tx.product.create({
+      const branchIds = Array.from(new Set(parsed.data.items.map((item) => item.branchId)));
+      const validBranches = await tx.branch.findMany({
+        where: { id: { in: branchIds } },
+        select: { id: true },
+      });
+      if (validBranches.length !== branchIds.length) {
+        throw new Error("One or more target branches do not exist");
+      }
+
+      for (const item of parsed.data.items) {
+        const product =
+          (await tx.product.findFirst({
+            where: {
+              name: item.name,
+              brandId: item.brandId,
+              categoryId: item.categoryId,
+              branchId: item.branchId,
+            },
+          })) ??
+          (await tx.product.create({
+            data: {
+              name: item.name,
+              brandId: item.brandId,
+              categoryId: item.categoryId,
+              branchId: item.branchId,
+              priceIn: item.priceIn,
+              sellingPrice: item.sellingPrice,
+            },
+          }));
+
+        await tx.product.update({
+          where: { id: product.id },
           data: {
-            name: item.name,
-            brandId: item.brandId,
-            categoryId: item.categoryId,
-            branchId: item.branchId,
             priceIn: item.priceIn,
             sellingPrice: item.sellingPrice,
           },
-        }));
+        });
 
-      await tx.product.update({
-        where: { id: product.id },
-        data: {
-          priceIn: item.priceIn,
-          sellingPrice: item.sellingPrice,
-        },
-      });
+        const existingVariant = item.barcode
+          ? await tx.productVariant.findUnique({
+              where: { barcode: item.barcode },
+              include: { product: { select: { branchId: true } } },
+            })
+          : await tx.productVariant.findFirst({
+              where: {
+                productId: product.id,
+                size: item.size,
+                color: item.color || null,
+              },
+              include: { product: { select: { branchId: true } } },
+            });
 
-      const existingVariant = item.barcode
-        ? await tx.productVariant.findUnique({ where: { barcode: item.barcode } })
-        : await tx.productVariant.findFirst({
-            where: {
-              productId: product.id,
-              size: item.size,
-              color: item.color || null,
-            },
-          });
+        if (existingVariant && existingVariant.product.branchId !== item.branchId) {
+          throw new Error(`Barcode "${item.barcode}" already belongs to another branch`);
+        }
 
       const variant = existingVariant
         ? await tx.productVariant.update({
@@ -108,7 +117,7 @@ export async function POST(request: NextRequest) {
               size: item.size,
               color: item.color || null,
               quantity: item.quantity,
-              barcode: item.barcode || (await generateThreeDigitBarcode(tx)),
+              barcode: item.barcode || (await generateUniqueBarcode(tx)),
             },
             include: { product: { include: { brand: true } } },
           });
@@ -129,8 +138,14 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    return { created, updated };
-  });
+      return { created, updated };
+    });
 
-  return Response.json(result);
+    return Response.json(result);
+  } catch (error) {
+    return Response.json(
+      { error: error instanceof Error ? error.message : "Stock import failed" },
+      { status: 400 }
+    );
+  }
 }

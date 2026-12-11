@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
-import { Search, ShoppingCart, CreditCard, Banknote } from "lucide-react";
+import { Modal } from "@/components/ui/Modal";
+import { Search, ShoppingCart, CreditCard, Banknote, Printer } from "lucide-react";
 import toast from "react-hot-toast";
 
 type StockItem = {
@@ -11,6 +12,12 @@ type StockItem = {
   quantity: number; sellingPrice: number;
 };
 type CartItem = StockItem & { cartQty: number };
+type CompletedReceipt = {
+  items: CartItem[];
+  paymentMethod: "CASH" | "TRANSFER";
+  totalAmount: number;
+  createdAt: string;
+};
 
 export default function PosPage() {
   const [searchQuery, setSearchQuery] = useState("");
@@ -19,20 +26,29 @@ export default function PosPage() {
   const [paymentMethod, setPaymentMethod] = useState<"CASH" | "TRANSFER">("CASH");
   const [isSearching, setIsSearching] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [receipt, setReceipt] = useState<CompletedReceipt | null>(null);
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!searchQuery.trim()) return;
-    
+    const trimmed = searchQuery.trim();
+    if (!trimmed) return;
+
     setIsSearching(true);
     try {
-      const res = await fetch(`/api/stock/search?q=${encodeURIComponent(searchQuery)}`);
+      const res = await fetch(`/api/stock/search?q=${encodeURIComponent(trimmed)}`);
       if (res.ok) {
-        setSearchResults(await res.json());
+        const results: StockItem[] = await res.json();
+        if (results.length === 1 && results[0].barcode === trimmed && results[0].quantity > 0) {
+          addToCart(results[0]);
+          setSearchResults([]);
+          setSearchQuery("");
+        } else {
+          setSearchResults(results);
+        }
       } else {
         toast.error("Failed to search stock");
       }
-    } catch (err) {
+    } catch {
       toast.error("Error occurred while searching");
     } finally {
       setIsSearching(false);
@@ -89,7 +105,15 @@ export default function PosPage() {
         const payload = await res.json().catch(() => null);
         throw new Error(payload?.error || "Sale failed");
       }
+      const snapshotItems = [...cart];
+      const snapshotTotal = snapshotItems.reduce((acc, item) => acc + item.sellingPrice * item.cartQty, 0);
       toast.success("Sale completed successfully!");
+      setReceipt({
+        items: snapshotItems,
+        paymentMethod,
+        totalAmount: snapshotTotal,
+        createdAt: new Date().toLocaleString(),
+      });
       setCart([]);
       setSearchResults([]);
       setSearchQuery("");
@@ -261,6 +285,45 @@ export default function PosPage() {
           </div>
         </div>
       </div>
+
+      <Modal isOpen={!!receipt} onClose={() => setReceipt(null)} title="Sale Receipt">
+        {receipt && (
+          <div className="space-y-4">
+            <div className="text-xs text-zinc-500">
+              <p>Date: {receipt.createdAt}</p>
+              <p>Payment: {receipt.paymentMethod}</p>
+            </div>
+            <div className="divide-y divide-zinc-200 border-y border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+              {receipt.items.map((item) => (
+                <div key={item.id} className="flex items-center justify-between py-2 text-sm">
+                  <div>
+                    <p className="font-medium text-zinc-900 dark:text-zinc-100">
+                      {item.brand} {item.name} ({item.size}{item.color ? ` / ${item.color}` : ""})
+                    </p>
+                    <p className="text-xs text-zinc-500">
+                      {item.cartQty} × ${item.sellingPrice.toFixed(2)}
+                    </p>
+                  </div>
+                  <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                    ${(item.sellingPrice * item.cartQty).toFixed(2)}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <div className="flex items-center justify-between text-base font-bold text-zinc-900 dark:text-white">
+              <span>Total Paid</span>
+              <span>${receipt.totalAmount.toFixed(2)}</span>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="outline" onClick={() => window.print()}>
+                <Printer className="mr-2 h-4 w-4" />
+                Print
+              </Button>
+              <Button onClick={() => setReceipt(null)}>Done</Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

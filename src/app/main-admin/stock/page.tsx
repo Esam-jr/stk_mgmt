@@ -12,20 +12,24 @@ export default function StockPage() {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    fetchBranches();
+    let active = true;
+    const load = async () => {
+      try {
+        const res = await fetch("/api/branches");
+        if (!res.ok) throw new Error("Failed");
+        const data = await res.json();
+        if (active) setBranches(data);
+      } catch {
+        if (active) toast.error("Failed to load branches");
+      } finally {
+        if (active) setIsLoading(false);
+      }
+    };
+    void load();
+    return () => {
+      active = false;
+    };
   }, []);
-
-  const fetchBranches = async () => {
-    try {
-      const res = await fetch("/api/branches");
-      if (!res.ok) throw new Error("Failed");
-      setBranches(await res.json());
-    } catch (e) {
-      toast.error("Failed to load branches");
-    } finally {
-      setIsLoading(false);
-    }
-  };
 
   return (
     <div className="space-y-6">
