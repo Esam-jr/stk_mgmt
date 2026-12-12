@@ -100,6 +100,7 @@ export function BranchStockManager({ backHref, canManageCatalog = false }: Branc
   const params = useParams<{ branchId: string }>();
   const branchId = params.branchId;
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const stockEpochRef = useRef(0);
 
   const [stocks, setStocks] = useState<Stock[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -146,8 +147,18 @@ export function BranchStockManager({ backHref, canManageCatalog = false }: Branc
     });
   }, [stocks, searchQuery, showLowStockOnly]);
 
-  const fetchBranchData = useCallback(async () => {
-    setIsLoading(true);
+  const liveInventoryStats = useMemo(() => {
+    const totalSkus = stocks.length;
+    const totalUnits = stocks.reduce((acc, item) => acc + item.quantity, 0);
+    const inventoryValue = stocks.reduce((acc, item) => acc + item.quantity * item.priceIn, 0);
+    const potentialRevenue = stocks.reduce((acc, item) => acc + item.quantity * item.sellingPrice, 0);
+    const lowStockCount = stocks.filter((item) => item.quantity < 10).length;
+    return { totalSkus, totalUnits, inventoryValue, potentialRevenue, lowStockCount };
+  }, [stocks]);
+
+  const fetchBranchData = useCallback(async (showLoader = false) => {
+    const readEpoch = ++stockEpochRef.current;
+    if (showLoader) setIsLoading(true);
     try {
       const [stockRes, branchesRes, statsRes, categoriesRes, brandsRes] = await Promise.all([
         fetch(`/api/stock?branchId=${branchId}`),
@@ -157,18 +168,28 @@ export function BranchStockManager({ backHref, canManageCatalog = false }: Branc
         fetch("/api/brands"),
       ]);
 
-      if (stockRes.ok) setStocks(await stockRes.json());
-      if (branchesRes.ok) setBranches(await branchesRes.json());
-      if (statsRes.ok) {
-        const payload = await statsRes.json();
-        setBranchStats(payload.stats);
+      const [stockData, branchData, statsPayload, categoryData, brandData] = await Promise.all([
+        stockRes.ok ? stockRes.json() : Promise.resolve(null),
+        branchesRes.ok ? branchesRes.json() : Promise.resolve(null),
+        statsRes.ok ? statsRes.json() : Promise.resolve(null),
+        categoriesRes.ok ? categoriesRes.json() : Promise.resolve(null),
+        brandsRes.ok ? brandsRes.json() : Promise.resolve(null),
+      ]);
+
+      if (branchData) setBranches(branchData);
+      if (categoryData) setCategories(categoryData);
+      if (brandData) setBrands(brandData);
+
+      if (readEpoch === stockEpochRef.current) {
+        if (stockData) setStocks(stockData);
+        if (statsPayload) setBranchStats(statsPayload.stats);
       }
-      if (categoriesRes.ok) setCategories(await categoriesRes.json());
-      if (brandsRes.ok) setBrands(await brandsRes.json());
     } catch {
-      toast.error("Failed to load branch stock");
+      if (readEpoch === stockEpochRef.current) {
+        toast.error("Failed to load branch stock");
+      }
     } finally {
-      setIsLoading(false);
+      if (showLoader) setIsLoading(false);
     }
   }, [branchId]);
 
@@ -176,7 +197,7 @@ export function BranchStockManager({ backHref, canManageCatalog = false }: Branc
     if (!branchId) return;
     // Existing pages fetch their client-side dashboard data on mount.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    fetchBranchData();
+    void fetchBranchData(true);
   }, [branchId, fetchBranchData]);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -201,13 +222,18 @@ export function BranchStockManager({ backHref, canManageCatalog = false }: Branc
         }),
       });
 
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) {
+        const payload = await res.json().catch(() => null);
+        throw new Error(typeof payload?.error === "string" ? payload.error : "Failed to create stock");
+      }
+      const created: Stock = await res.json();
+      stockEpochRef.current += 1;
+      setStocks((prev) => [created, ...prev.filter((item) => item.id !== created.id)]);
       toast.success("Stock created successfully");
       setIsModalOpen(false);
       setFormData(emptyStockForm);
-      fetchBranchData();
-    } catch {
-      toast.error("Failed to create stock");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to create stock");
     } finally {
       setIsSubmitting(false);
     }
@@ -253,13 +279,35 @@ export function BranchStockManager({ backHref, canManageCatalog = false }: Branc
           sellingPrice: Number(editFormData.sellingPrice),
         }),
       });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) {
+        const payload = await res.json().catch(() => null);
+        throw new Error(typeof payload?.error === "string" ? payload.error : "Failed to update stock");
+      }
+      const updated: Stock = await res.json();
+      stockEpochRef.current += 1;
+      setStocks((prev) =>
+        prev.map((item) => {
+          if (item.id === updated.id) return updated;
+          if (item.productId === updated.productId) {
+            return {
+              ...item,
+              name: updated.name,
+              brand: updated.brand,
+              brandId: updated.brandId,
+              category: updated.category,
+              categoryId: updated.categoryId,
+              priceIn: updated.priceIn,
+              sellingPrice: updated.sellingPrice,
+            };
+          }
+          return item;
+        })
+      );
       toast.success("Stock updated successfully");
       setIsEditModalOpen(false);
       setActiveStock(null);
-      fetchBranchData();
-    } catch {
-      toast.error("Failed to update stock");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to update stock");
     } finally {
       setIsSubmitting(false);
     }
@@ -267,15 +315,20 @@ export function BranchStockManager({ backHref, canManageCatalog = false }: Branc
 
   const confirmDeleteStock = async () => {
     if (!stockToDelete) return;
+    const deletedId = stockToDelete.id;
     setIsDeletingStock(true);
     try {
-      const res = await fetch(`/api/stock/${stockToDelete.id}`, { method: "DELETE" });
-      if (!res.ok) throw new Error(await res.text());
+      const res = await fetch(`/api/stock/${deletedId}`, { method: "DELETE" });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => null);
+        throw new Error(typeof payload?.error === "string" ? payload.error : "Failed to delete stock");
+      }
+      stockEpochRef.current += 1;
+      setStocks((prev) => prev.filter((item) => item.id !== deletedId));
       toast.success("Stock deleted successfully");
       setStockToDelete(null);
-      fetchBranchData();
-    } catch {
-      toast.error("Failed to delete stock");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to delete stock");
     } finally {
       setIsDeletingStock(false);
     }
@@ -359,10 +412,11 @@ export function BranchStockManager({ backHref, canManageCatalog = false }: Branc
         if (!item.brandId) issues.push(`brand "${item.brandValue}" not found`);
         if (!item.categoryId) issues.push(`category "${item.categoryValue}" not found`);
         if (!item.size) issues.push("empty size");
-        if (Number.isNaN(item.quantity)) issues.push("invalid quantity");
-        if (Number.isNaN(item.priceIn)) issues.push("invalid buy price");
-        if (Number.isNaN(item.sellingPrice)) issues.push("invalid sell price");
+        if (!Number.isInteger(item.quantity) || item.quantity < 0) issues.push("invalid quantity");
+        if (!Number.isFinite(item.priceIn) || item.priceIn <= 0) issues.push("invalid buy price");
+        if (!Number.isFinite(item.sellingPrice) || item.sellingPrice <= 0) issues.push("invalid sell price");
         if (item.sellingPrice <= item.priceIn) issues.push("sell price must be > buy price");
+        if (item.barcode && !/^\d{3,12}$/.test(item.barcode)) issues.push("code must be 3 to 12 digits");
         return { row: item.rowNumber, issues };
       }).filter((r) => r.issues.length > 0);
 
@@ -519,20 +573,22 @@ export function BranchStockManager({ backHref, canManageCatalog = false }: Branc
         <TableSkeleton />
       ) : (
         <>
-          {branchStats && (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-5">
-              <StatCard title="Total SKUs" value={branchStats.totalSkus.toLocaleString()} />
-              <StatCard title="Units In Stock" value={branchStats.totalUnits.toLocaleString()} />
-              <StatCard title="Inventory Value" value={`$${branchStats.inventoryValue.toFixed(2)}`} />
-              <StatCard title="Potential Revenue" value={`$${branchStats.potentialRevenue.toFixed(2)}`} />
-              <StatCard title="Low Stock Items" value={branchStats.lowStockCount.toLocaleString()} />
-              <StatCard title="30d Revenue" value={`$${branchStats.salesRevenue30d.toFixed(2)}`} />
-              <StatCard title="30d Profit" value={`$${branchStats.salesProfit30d.toFixed(2)}`} />
-              <StatCard title="30d Units Sold" value={branchStats.unitsSold30d.toLocaleString()} />
-              <StatCard title="Sales Users" value={branchStats.salesUsersCount.toLocaleString()} />
-              <StatCard title="Transfers (In/Out)" value={`${branchStats.transferInCount}/${branchStats.transferOutCount}`} />
-            </div>
-          )}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
+            <StatCard title="Total SKUs" value={liveInventoryStats.totalSkus.toLocaleString()} />
+            <StatCard title="Units In Stock" value={liveInventoryStats.totalUnits.toLocaleString()} />
+            <StatCard title="Inventory Value" value={`$${liveInventoryStats.inventoryValue.toFixed(2)}`} />
+            <StatCard title="Potential Revenue" value={`$${liveInventoryStats.potentialRevenue.toFixed(2)}`} />
+            <StatCard title="Low Stock Items" value={liveInventoryStats.lowStockCount.toLocaleString()} />
+            {branchStats && (
+              <>
+                <StatCard title="30d Revenue" value={`$${branchStats.salesRevenue30d.toFixed(2)}`} />
+                <StatCard title="30d Profit" value={`$${branchStats.salesProfit30d.toFixed(2)}`} />
+                <StatCard title="30d Units Sold" value={branchStats.unitsSold30d.toLocaleString()} />
+                <StatCard title="Sales Users" value={branchStats.salesUsersCount.toLocaleString()} />
+                <StatCard title="Transfers (In/Out)" value={`${branchStats.transferInCount}/${branchStats.transferOutCount}`} />
+              </>
+            )}
+          </div>
           <div className="rounded-lg border border-zinc-300 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
             <div className="flex flex-wrap items-end gap-3">
               <div className="min-w-64 flex-1">

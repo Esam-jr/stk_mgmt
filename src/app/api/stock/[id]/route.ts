@@ -51,17 +51,22 @@ export async function PUT(
       const nextSellingPrice = parsed.data.sellingPrice ?? Number(existing.product.sellingPrice);
       validatePricePair(nextPriceIn, nextSellingPrice);
 
-      const updatedProduct = await tx.product.update({
-        where: { id: existing.productId },
-        data: {
-          ...(parsed.data.name ? { name: parsed.data.name } : {}),
-          ...(parsed.data.brandId ? { brandId: parsed.data.brandId } : {}),
-          ...(parsed.data.priceIn !== undefined ? { priceIn: parsed.data.priceIn } : {}),
-          ...(parsed.data.sellingPrice !== undefined ? { sellingPrice: parsed.data.sellingPrice } : {}),
-          ...(parsed.data.categoryId ? { categoryId: parsed.data.categoryId } : {}),
-          ...(parsed.data.branchId ? { branchId: parsed.data.branchId } : {}),
-        },
-      });
+      const productUpdates = {
+        ...(parsed.data.name ? { name: parsed.data.name } : {}),
+        ...(parsed.data.brandId ? { brandId: parsed.data.brandId } : {}),
+        ...(parsed.data.priceIn !== undefined ? { priceIn: parsed.data.priceIn } : {}),
+        ...(parsed.data.sellingPrice !== undefined ? { sellingPrice: parsed.data.sellingPrice } : {}),
+        ...(parsed.data.categoryId ? { categoryId: parsed.data.categoryId } : {}),
+        ...(parsed.data.branchId ? { branchId: parsed.data.branchId } : {}),
+      };
+
+      const updatedProduct =
+        Object.keys(productUpdates).length > 0
+          ? await tx.product.update({
+              where: { id: existing.productId },
+              data: productUpdates,
+            })
+          : existing.product;
 
       const updatedVariant = await tx.productVariant.update({
         where: { id },
@@ -139,19 +144,25 @@ export async function DELETE(
   }
 
   const { id } = await params;
-  await prisma.$transaction(async (tx) => {
-    const variant = await tx.productVariant.findUnique({
-      where: { id },
-      include: { product: { include: { brand: true } } },
-    });
-    if (!variant) return;
-
-    await tx.productVariant.update({
+  try {
+    const variant = await prisma.productVariant.update({
       where: { id },
       data: { isActive: false },
+      select: {
+        id: true,
+        size: true,
+        color: true,
+        product: {
+          select: {
+            name: true,
+            branchId: true,
+            brand: { select: { name: true } },
+          },
+        },
+      },
     });
 
-    await logActivity(tx, {
+    await logActivity(prisma, {
       action: "STOCK_DELETE",
       entityType: "ProductVariant",
       entityId: id,
@@ -161,6 +172,12 @@ export async function DELETE(
         branchId: variant.product.branchId,
       },
     });
-  });
-  return Response.json({ success: true });
+
+    return Response.json({ success: true });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+      return Response.json({ error: "Variant not found" }, { status: 404 });
+    }
+    return Response.json({ error: "Failed to delete stock" }, { status: 500 });
+  }
 }
